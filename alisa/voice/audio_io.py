@@ -117,7 +117,7 @@ def _detect_output_device() -> str:
         bt = _find_bt_sink()
         return f"pw:{bt}" if bt else "default"
 
-    # auto: Bluetooth > USB > default
+    # auto: Bluetooth > USB > pulse (PipeWire default)
     bt = _find_bt_sink()
     if bt:
         logger.info("bt_speaker_found", node=bt)
@@ -126,7 +126,8 @@ def _detect_output_device() -> str:
     if spk:
         logger.info("usb_speaker_found", device=spk)
         return spk
-    return "default"
+    # "pulse" — aplay -D pulse PipeWire orqali default sink ga yo'naltiradi (BT speaker)
+    return "pulse"
 
 
 def _detect_input_device() -> str:
