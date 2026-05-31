@@ -61,8 +61,12 @@ class WebRTCProcessor:
     def available(self) -> bool:
         return self._apm is not None
 
+    def reset(self):
+        """Buffer ni tozalash — har yangi yozuvdan oldin chaqirilsin."""
+        self._buf.clear()
+
     def process(self, raw_bytes: bytes) -> bytes:
-        """Raw PCM bytes → WebRTC processed bytes."""
+        """Raw PCM bytes → WebRTC processed bytes (streaming uchun)."""
         if not self._apm:
             return raw_bytes
         self._buf.extend(raw_bytes)
@@ -75,15 +79,17 @@ class WebRTCProcessor:
         return b"".join(out)
 
     def process_wav(self, wav_bytes: bytes) -> bytes:
-        """To'liq WAV → WebRTC → WAV."""
+        """To'liq WAV → WebRTC → WAV (buffer har safar reset qilinadi)."""
         if not self._apm:
             return wav_bytes
         try:
+            self.reset()  # har safar toza boshlaymiz
             buf = io.BytesIO(wav_bytes)
             with wave.open(buf) as wf:
                 params = wf.getparams()
                 raw = wf.readframes(wf.getnframes())
             processed = self.process(raw)
+            self.reset()  # qolgan byteslarni ham tozalaymiz
             out = io.BytesIO()
             with wave.open(out, 'wb') as wf2:
                 wf2.setparams(params)
@@ -504,7 +510,8 @@ def record_until_silence(
 
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
-    webrtc    = _get_webrtc()
+    webrtc = _get_webrtc()
+    webrtc.reset()  # oldingi yozuvdan qolgan byteslarni tozalash
     frames         = []
     silence_count  = 0
     speech_started = False

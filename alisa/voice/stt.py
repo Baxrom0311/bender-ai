@@ -89,11 +89,11 @@ def _normalize_audio(wav_bytes: bytes, target_rms: float = 3000.0) -> bytes:
         if rms < 50:  # Deyarli jim — kuchaytirmasdan qaytaramiz
             return wav_bytes
 
-        if rms >= target_rms * 0.5:  # Yetarli signal — o'zgartirmasdan
+        if rms >= target_rms * 0.4:  # WebRTC AGC allaqachon kuchaytirgan bo'lsa
             return wav_bytes
 
-        # Kuchaytirish koeffitsienti
-        factor = min(target_rms / (rms + 1e-6), 20.0)  # maksimum 20x
+        # Kuchaytirish koeffitsienti (WebRTC dan keyin ko'p kuchaytirish shart emas)
+        factor = min(target_rms / (rms + 1e-6), 10.0)  # maksimum 10x (avval 20x edi)
         boosted = np.clip(data * factor, -32767, 32767).astype(np.int16)
 
         logger.info("audio_normalized", rms_before=f"{rms:.0f}",
@@ -143,7 +143,7 @@ def _transcribe_gemini(wav_bytes: bytes) -> str:
         )
         resp = httpx.post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}",
-            json=payload, timeout=15
+            json=payload, timeout=5  # 5s — ovozli assistant uchun maksimum
         )
         if resp.status_code != 200:
             return ""
@@ -166,29 +166,52 @@ def transcribe(wav_bytes: bytes, wake_word_mode: bool = False) -> str:
     wav_bytes = _normalize_audio(wav_bytes)
 
     cfg = get_config().get("stt", {})
+    engine = cfg.get("engine", "auto")
 
-    # Wake word rejimida — faqat lokal (tez kerak)
+    # Wake word rejimida — faqat lokal (tez kerak, 0.3s target)
     if wake_word_mode:
         if FASTER_WHISPER_AVAILABLE:
             return post_process_stt(_transcribe_faster_whisper(wav_bytes, wake_word_mode=True))
         return post_process_stt(_transcribe_whisper_cpp(wav_bytes))
 
-    # Asosiy: Gemini Cloud STT (internet bo'lsa)
-    if cfg.get("engine", "auto") in ("gemini", "auto"):
+    # engine="gemini" — faqat Gemini
+    if engine == "gemini":
         result = _transcribe_gemini(wav_bytes)
-        if result:
-            return post_process_stt(result)
+        return post_process_stt(result) if result else ""
 
-    # Zahira: lokal faster-whisper
+    # engine="whisper" — faqat lokal
+    if engine == "whisper":
+        if FASTER_WHISPER_AVAILABLE:
+            return post_process_stt(_transcribe_faster_whisper(wav_bytes))
+        return post_process_stt(_transcribe_whisper_cpp(wav_bytes))
+
+    # engine="auto" (default):
+    # 1. Avval tez lokal Whisper (~3s)
+    # 2. Agar natija past bo'lsa (< 2 so'z), Gemini bilan yaxshilash
     if FASTER_WHISPER_AVAILABLE:
-        return post_process_stt(_transcribe_faster_whisper(wav_bytes))
+        local_result = _transcribe_faster_whisper(wav_bytes)
+        local_clean  = post_process_stt(local_result)
+        word_count   = len(local_clean.split()) if local_clean else 0
+
+        # Yetarli natija → qaytaramiz (Gemini API ni kutmaymiz)
+        if word_count >= 2:
+            return local_clean
+
+        # Natija juda qisqa/bo'sh → Gemini bilan sinab ko'ramiz
+        gemini_result = _transcribe_gemini(wav_bytes)
+        if gemini_result:
+            return post_process_stt(gemini_result)
+        return local_clean
+
     return post_process_stt(_transcribe_whisper_cpp(wav_bytes))
 
 
 def _transcribe_faster_whisper(wav_bytes: bytes, wake_word_mode: bool = False) -> str:
     """Transcribe using faster-whisper with Uzbek fine-tuned model."""
     cfg = get_config().get("stt", {})
-    language = cfg.get("language", None)  # None = auto-detect
+    # language=None o'zbek bo'lmagan tilni topishi mumkin.
+    # Config da belgilangan bo'lsa shu, aks holda "uz" majburlash.
+    language = cfg.get("language") or "uz"
 
     temp_dir = "/dev/shm" if os.path.exists("/dev/shm") else None
     tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False, dir=temp_dir)
