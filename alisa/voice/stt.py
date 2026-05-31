@@ -1,11 +1,12 @@
-"""Speech-to-Text module with faster-whisper and Uzbek fine-tuned model support.
+"""Speech-to-Text — Gemini Cloud STT (asosiy) + faster-whisper (zahira).
 
-Supports:
-- HuggingFace fine-tuned models (BlueRaccoon/whisper-small-uz, islomov/rubaistt_v2_medium)
-- Standard faster-whisper models (small, medium, etc.)
-- whisper.cpp subprocess fallback
+STT zanjiri:
+  1. Gemini API  — eng aniq, uz/ru/en avtomatik, internet kerak
+  2. faster-whisper (small/medium) — lokal, internet kerak emas
+  3. whisper.cpp  — eng minimal zahira
 """
 
+import base64
 import io
 import os
 import subprocess
@@ -108,6 +109,52 @@ def _normalize_audio(wav_bytes: bytes, target_rms: float = 3000.0) -> bytes:
         return wav_bytes
 
 
+def _transcribe_gemini(wav_bytes: bytes) -> str:
+    """Gemini API orqali STT — uz/ru/en avtomatik, eng aniq."""
+    try:
+        import httpx
+        cfg = get_config()
+        api_key = next(
+            (p.get("api_key", "") for p in cfg.get("llm", {}).get("providers", [])
+             if p.get("name") == "gemini"),
+            ""
+        )
+        if not api_key:
+            return ""
+
+        audio_b64 = base64.b64encode(wav_bytes).decode()
+        payload = {
+            "contents": [{
+                "parts": [
+                    {"text": (
+                        "Ushbu audio yozuvdagi nutqni aniq matn shaklida yozing. "
+                        "Faqat gaplarni qaytaring, hech qanday izoh yoki qo'shimcha yozmang. "
+                        "Til o'zbek, rus yoki ingliz bo'lishi mumkin."
+                    )},
+                    {"inlineData": {"mimeType": "audio/wav", "data": audio_b64}}
+                ]
+            }],
+            "generationConfig": {"temperature": 0}
+        }
+        model = next(
+            (p.get("model", "gemini-2.5-flash") for p in cfg.get("llm", {}).get("providers", [])
+             if p.get("name") == "gemini"),
+            "gemini-2.5-flash"
+        )
+        resp = httpx.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}",
+            json=payload, timeout=15
+        )
+        if resp.status_code != 200:
+            return ""
+        text = resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        logger.info("stt_done", method="gemini", text_len=len(text))
+        return text
+    except Exception as e:
+        logger.warning("gemini_stt_failed", error=str(e))
+        return ""
+
+
 def transcribe(wav_bytes: bytes, wake_word_mode: bool = False) -> str:
     """Transcribe WAV audio bytes to text.
 
@@ -117,10 +164,25 @@ def transcribe(wav_bytes: bytes, wake_word_mode: bool = False) -> str:
         return ""
 
     wav_bytes = _normalize_audio(wav_bytes)
-    if FASTER_WHISPER_AVAILABLE:
-        return post_process_stt(_transcribe_faster_whisper(wav_bytes, wake_word_mode))
-    else:
+
+    cfg = get_config().get("stt", {})
+
+    # Wake word rejimida — faqat lokal (tez kerak)
+    if wake_word_mode:
+        if FASTER_WHISPER_AVAILABLE:
+            return post_process_stt(_transcribe_faster_whisper(wav_bytes, wake_word_mode=True))
         return post_process_stt(_transcribe_whisper_cpp(wav_bytes))
+
+    # Asosiy: Gemini Cloud STT (internet bo'lsa)
+    if cfg.get("engine", "auto") in ("gemini", "auto"):
+        result = _transcribe_gemini(wav_bytes)
+        if result:
+            return post_process_stt(result)
+
+    # Zahira: lokal faster-whisper
+    if FASTER_WHISPER_AVAILABLE:
+        return post_process_stt(_transcribe_faster_whisper(wav_bytes))
+    return post_process_stt(_transcribe_whisper_cpp(wav_bytes))
 
 
 def _transcribe_faster_whisper(wav_bytes: bytes, wake_word_mode: bool = False) -> str:
