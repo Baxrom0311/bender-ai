@@ -6,12 +6,15 @@ Supports:
 - whisper.cpp subprocess fallback
 """
 
+import io
 import os
 import subprocess
 import tempfile
+import wave
 from pathlib import Path
 from typing import Optional
 
+import numpy as np
 import structlog
 
 from alisa.core.config import get_config
@@ -71,6 +74,40 @@ def _get_whisper_model():
     return _whisper_model
 
 
+def _normalize_audio(wav_bytes: bytes, target_rms: float = 3000.0) -> bytes:
+    """Audio ovozini maqsad RMS ga kuchaytirish (past signal muammosini hal qiladi)."""
+    try:
+        buf = io.BytesIO(wav_bytes)
+        with wave.open(buf) as wf:
+            params = wf.getparams()
+            raw = wf.readframes(wf.getnframes())
+
+        data = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
+        rms = np.sqrt(np.mean(data ** 2))
+
+        if rms < 50:  # Deyarli jim — kuchaytirmasdan qaytaramiz
+            return wav_bytes
+
+        if rms >= target_rms * 0.5:  # Yetarli signal — o'zgartirmasdan
+            return wav_bytes
+
+        # Kuchaytirish koeffitsienti
+        factor = min(target_rms / (rms + 1e-6), 20.0)  # maksimum 20x
+        boosted = np.clip(data * factor, -32767, 32767).astype(np.int16)
+
+        logger.info("audio_normalized", rms_before=f"{rms:.0f}",
+                    rms_after=f"{np.sqrt(np.mean(boosted.astype(np.float32)**2)):.0f}",
+                    factor=f"{factor:.1f}x")
+
+        out = io.BytesIO()
+        with wave.open(out, 'wb') as wf:
+            wf.setparams(params)
+            wf.writeframes(boosted.tobytes())
+        return out.getvalue()
+    except Exception:
+        return wav_bytes
+
+
 def transcribe(wav_bytes: bytes, wake_word_mode: bool = False) -> str:
     """Transcribe WAV audio bytes to text.
 
@@ -79,6 +116,7 @@ def transcribe(wav_bytes: bytes, wake_word_mode: bool = False) -> str:
     if not wav_bytes:
         return ""
 
+    wav_bytes = _normalize_audio(wav_bytes)
     if FASTER_WHISPER_AVAILABLE:
         return post_process_stt(_transcribe_faster_whisper(wav_bytes, wake_word_mode))
     else:
@@ -113,18 +151,24 @@ def _transcribe_faster_whisper(wav_bytes: bytes, wake_word_mode: bool = False) -
             segments, info = model.transcribe(
                 tmp.name,
                 language=language,
-                beam_size=cfg.get("beam_size", 3),
-                best_of=cfg.get("best_of", 3),
-                temperature=cfg.get("temperature", 0.0),
+                beam_size=cfg.get("beam_size", 5),
+                best_of=cfg.get("best_of", 5),
+                temperature=[0.0, 0.2, 0.4],   # fallback — past signalda ham ishlaydi
                 initial_prompt=cfg.get("initial_prompt", None) or get_initial_prompt_for_uzbek(),
-                vad_filter=cfg.get("vad_filter", True),
-                vad_parameters=dict(
-                    min_silence_duration_ms=cfg.get("vad_min_silence_ms", 500),
-                    speech_pad_ms=cfg.get("vad_speech_pad_ms", 200),
-                ),
+                vad_filter=False,               # past signal uchun VAD o'chirildi
+                condition_on_previous_text=False,  # hallusinatsiya oldini olish
+                no_speech_threshold=0.8,        # ko'proq "nutq" deb qabul qilsin
             )
 
-        text = " ".join(seg.text.strip() for seg in segments).strip()
+        raw_segs = [seg.text.strip() for seg in segments if seg.text.strip()]
+        # Takrorlanuvchi segmentlarni olib tashlash (hallusinatsiya)
+        seen, unique = set(), []
+        for s in raw_segs:
+            key = s.lower().strip(".,!? ")
+            if key not in seen:
+                seen.add(key)
+                unique.append(s)
+        text = " ".join(unique).strip()
         logger.info("stt_done", text_len=len(text), language=info.language,
                    probability=f"{info.language_probability:.2f}", method="faster_whisper")
         return text
