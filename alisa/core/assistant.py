@@ -1,0 +1,338 @@
+"""Main Bender AI Assistant loop."""
+
+import asyncio
+from pathlib import Path
+
+import structlog
+
+from alisa.core.config import get_config
+from alisa.core.memory_manager import get_memory_manager
+from alisa.core.language import detect_language, get_system_prompt
+from alisa.voice.wake_word import detect_wake_word
+from alisa.voice.audio_io import async_record_audio, async_play_audio, record_audio, play_audio, async_record_until_silence, async_stop_playing
+from alisa.voice.stt import transcribe
+from alisa.voice.tts import synthesize
+from alisa.brain.llm_manager import LLMManager
+from alisa.brain.memory import get_memory
+from alisa.brain.online import async_handle_special_queries, async_is_online
+from alisa.services.profiler import get_profiler, AsyncProfiledOperation
+from alisa.services.error_recovery import get_recovery_manager, with_error_recovery, ErrorRecoveryContext, ErrorSeverity
+from alisa.services.performance_monitor import get_performance_monitor
+
+logger = structlog.get_logger()
+
+
+async def async_generate(prompt: str, system_prompt: str = None) -> str:
+    """Async LLM generation function for testing compatibility."""
+    from alisa.brain.llm_manager import get_llm_manager
+    llm_manager = get_llm_manager()
+    return await llm_manager.generate(prompt, system_prompt or ALISA_SYSTEM_PROMPT_UZ)
+
+_STT_GARBAGE = {
+    # Whisper bir so'z artefaktlari
+    "thank you", "bye", "bye bye", "you", "the", "a",
+    "[blank_audio]", "[silence]", "[music]", "(music)", "(applause)",
+    "...", ". . .",
+    # O'zbek/Rus noaniq shovqin
+    "э", "эм", "ну", "м", "мм", "хм", "uh", "um", "ah", "hmm",
+}
+
+# Ko'p so'zli Whisper hallyutsinatsiyalari
+_STT_GARBAGE_PHRASES = (
+    "thank you for watching",
+    "thank you for listening",
+    "thanks for watching",
+    "thanks for listening",
+    "subtitles by",
+    "music by",
+    "like and subscribe",
+    "please subscribe",
+    "don't forget to subscribe",
+    "see you next time",
+    "have a nice day",
+)
+_MIN_WORDS = 1
+_MIN_CHARS = 2
+
+
+def _clean_stt_text(text: str) -> str:
+    """STT natijasini tekshirish: garbage → '' qaytaradi, normal → tozalangan matn."""
+    if not text:
+        return ""
+    t = text.strip()
+    t_lower = t.lower().strip(".,!?;: ")
+    if not t_lower or len(t_lower) < _MIN_CHARS:
+        return ""
+    if t_lower in _STT_GARBAGE:
+        return ""
+    if any(t_lower.startswith(p) or t_lower == p for p in _STT_GARBAGE_PHRASES):
+        return ""
+    # Faqat raqamlar / tinish belgilari
+    import re
+    if re.fullmatch(r"[\d\s.,!?;:\-–—]+", t_lower):
+        return ""
+    # Kamida 1 harf bo'lishi shart
+    if not re.search(r"[a-zA-Zа-яА-Яa-zA-ZўқғҳÀ-ÿ]", t):
+        return ""
+    return t
+
+
+# Til bo'yicha "tushunmadim" javoblari
+_DIDNT_UNDERSTAND = {
+    "uz": "Kechirasiz, tushunmadim. Qaytadan aytasizmi?",
+    "ru": "Извините, не понял. Повторите, пожалуйста?",
+    "en": "Sorry, I didn't understand. Could you repeat that?",
+}
+
+# LLM xato javob belgilari (qayta so'rash kerak)
+_LLM_FAILURE_MARKERS = {
+    "kechirasiz, javob bera olmadim",
+    "извините, не могу ответить",
+    "sorry, i cannot",
+    "i don't know",
+    "bilmayman",
+}
+
+ALISA_SYSTEM_PROMPT_UZ = (
+    "Sen Bender — Raspberry Pi 5 da ishlaydigan mahalliy o'zbek tilidagi ovozli yordamchisan. "
+    "QOIDA: Har doim va faqat sof o'zbek tilida javob ber. Boshqa tilda hech qachon gaplashma. "
+    "Javoblaring qisqa (1-3 gap), aniq va foydali bo'lsin. "
+    "Agar savolni tushunmasang yoki bilmasang, o'zbek tilida aytib ber. "
+    "Matematika, vaqt, ob-havo, umumiy bilim savollarga javob ber."
+)
+
+
+class BenderAssistant:
+    """Main Bender AI Assistant."""
+    
+    def __init__(self):
+        import time
+        start_time = time.time()
+        
+        self.config = get_config()
+        self.is_running = False
+        self.memory = get_memory()
+        self.memory_manager = get_memory_manager()
+        self.interaction_count = 0
+        self.profiler = get_profiler()
+        self.recovery_manager = get_recovery_manager()
+        self.performance_monitor = get_performance_monitor()
+        self.llm_manager = LLMManager()
+        self._busy = False        # hozir jarayon bor
+        self._barge_in = False    # yangi wake word keldi, to'xtat
+        
+        init_time = time.time() - start_time
+        logger.info("assistant_initialized", init_time_ms=int(init_time * 1000), 
+                   provider_count=len(self.llm_manager.providers))
+        
+    async def start(self):
+        """Start the assistant main loop."""
+        self.is_running = True
+        logger.info("alisa_assistant_started")
+
+        # Pre-warm Ollama model in background to reduce first-response latency
+        asyncio.create_task(self.llm_manager.warmup())
+
+        try:
+            await detect_wake_word(self._handle_wake_word)
+        except Exception as e:
+            logger.error("assistant_error", error=str(e))
+        finally:
+            self.is_running = False
+            from alisa.brain.online import aclose as _close_http
+            await _close_http()
+            logger.info("alisa_assistant_stopped")
+    
+    def stop(self):
+        """Stop the assistant."""
+        self.is_running = False
+        
+    async def _think(self, text: str) -> tuple[str, str]:
+        """Shared thinking logic. Returns (response, lang)."""
+        lang = detect_language(text)
+
+        # 0. Intent detection — tez buyruqlar LLM siz
+        from alisa.brain.intent_detector import detect_intent
+        intent_result = detect_intent(text, lang=lang)
+        if intent_result:
+            _, response = intent_result
+            self.memory.add_message("user", text)
+            self.memory.add_message("assistant", response)
+            return response, lang
+
+        # 0.5 Home Assistant buyruq tekshirish
+        try:
+            from alisa.services.home_assistant import handle_ha_command
+            ha_response = await handle_ha_command(text)
+            if ha_response:
+                self.memory.add_message("user", text)
+                self.memory.add_message("assistant", ha_response)
+                return ha_response, lang
+        except Exception:
+            pass
+
+        # 1. System prompt tilga qarab
+        system_prompt = get_system_prompt(lang)
+
+        # 2. Online maxsus so'rovlar (ob-havo, yangiliklar)
+        if await async_is_online():
+            special_response = await async_handle_special_queries(text)
+            if special_response:
+                self.memory.add_message("user", text)
+                self.memory.add_message("assistant", special_response)
+                return special_response, lang
+
+        # 3. Xotirani yangilash
+        self.memory.add_message("user", text)
+
+        # 4. Context olish
+        context = self.memory.get_context()
+
+        # 5. LLM javob generatsiya
+        if context:
+            prompt = f"{context}\nFoydalanuvchi: {text}"
+        else:
+            prompt = text
+
+        response = await self.llm_manager.generate(prompt, system_prompt=system_prompt)
+
+        # LLM xato qaytarsa → til bo'yicha "tushunmadim"
+        if not response or response.lower().strip() in _LLM_FAILURE_MARKERS:
+            response = _DIDNT_UNDERSTAND.get(lang, _DIDNT_UNDERSTAND["uz"])
+
+        self.memory.add_message("assistant", response)
+        return response, lang
+
+    async def _handle_wake_word(self):
+        """Handle wake word detection — barcha stsenariylar."""
+        # --- Barge-in: TTS chalayotgan bo'lsa to'xtat ---
+        if self._busy:
+            self._barge_in = True
+            await async_stop_playing()
+            await asyncio.sleep(0.15)
+            logger.info("barge_in_triggered")
+
+        self._busy = True
+        self._barge_in = False
+
+        async with ErrorRecoveryContext("voice_pipeline", ErrorSeverity.HIGH):
+            async with self.performance_monitor.measure("voice_interaction", track_memory=True):
+                try:
+                    self.interaction_count += 1
+                    if self.interaction_count % 10 == 0:
+                        if self.memory_manager.monitor_and_cleanup():
+                            logger.info("memory_cleanup_performed")
+
+                    # 1. Tasdiq ovozi (config dan olinadi, default: ding.wav)
+                    a_cfg = self.config.get("assistant", {})
+                    snd_name = a_cfg.get("confirmation_sound", "ding.wav")
+                    root = Path(__file__).parent.parent.parent
+                    signal = root / snd_name
+                    if not signal.exists():
+                        signal = root / "ding.wav"
+                    if not signal.exists():
+                        signal = root / "beep16k.wav"
+                    if signal.exists():
+                        await async_play_audio(str(signal))
+                    await asyncio.sleep(0.05)
+
+                    # 2. Tinglash — config dan parametrlar
+                    max_sec  = a_cfg.get("listen_max_sec", 15.0)
+                    sil_ms   = int(a_cfg.get("listen_silence_ms", 1200))
+                    timeout  = a_cfg.get("listen_start_timeout", 4.0)
+                    logger.info("listening", max_sec=max_sec, silence_ms=sil_ms)
+                    async with AsyncProfiledOperation(self.profiler, "audio_recording"):
+                        audio_data = await async_record_until_silence(
+                            max_sec=max_sec,
+                            silence_ms=sil_ms,
+                            start_timeout_sec=timeout,
+                            energy_threshold_rms=0.007
+                        )
+
+                    # Gapirmadi → "Ha?" deysin, yana bir marta kut
+                    if not audio_data:
+                        logger.info("no_speech_first_attempt")
+                        _ha = Path(__file__).parent.parent.parent / "ha.wav"
+                        if _ha.exists():
+                            await async_play_audio(str(_ha))
+                        audio_data = await async_record_until_silence(
+                            max_sec=6.0, silence_ms=1000,
+                            start_timeout_sec=4.0, energy_threshold_rms=0.007
+                        )
+                        if not audio_data:
+                            return
+
+                    if self._barge_in:
+                        return
+
+                    # 3. STT
+                    logger.info("transcribing")
+                    async with AsyncProfiledOperation(self.profiler, "speech_transcription"):
+                        text = await asyncio.to_thread(transcribe, audio_data)
+
+                    clean = _clean_stt_text(text)
+                    if not clean:
+                        logger.info("stt_garbage", raw=repr(text[:40]))
+                        return
+
+                    logger.info("stt_done", text=clean)
+                    if self._barge_in:
+                        return
+
+                    # 4. LLM
+                    async with AsyncProfiledOperation(self.profiler, "llm_generation"):
+                        response, lang = await self._think(clean)
+
+                    logger.info("response_ready", lang=lang, preview=response[:50])
+                    if self._barge_in:
+                        return
+
+                    # 5. TTS + play
+                    async with AsyncProfiledOperation(self.profiler, "speech_synthesis"):
+                        audio_path = await asyncio.to_thread(synthesize, response, lang)
+
+                    if audio_path and Path(audio_path).exists():
+                        await async_play_audio(audio_path)
+                        Path(audio_path).unlink(missing_ok=True)
+                    else:
+                        logger.warning("tts_failed")
+
+                except Exception as e:
+                    logger.error("conversation_error", error=str(e))
+                finally:
+                    self._busy = False
+                    self._barge_in = False
+    
+    async def process_text(self, text: str) -> str:
+        """Process text input directly (for Telegram bot)."""
+        async with ErrorRecoveryContext("text_processing", ErrorSeverity.MEDIUM):
+            async with self.performance_monitor.measure("text_processing"):
+                try:
+                    # Validate input explicitly
+                    if not text or not isinstance(text, str):
+                        return "Kechirasiz, javob bera olmadim."
+                    
+                    # Use shared thinking logic
+                    async with self.performance_monitor.measure("text_llm_generation"):
+                        response, lang = await self._think(text)
+
+                    logger.info("text_processed", input=text, lang=lang, response=response[:60])
+                    return response
+                except Exception as e:
+                    logger.error("text_processing_error", error=str(e))
+                    return "Kechirasiz, javob bera olmadim."
+
+
+async def main():
+    """Main entry point."""
+    assistant = BenderAssistant()
+    
+    try:
+        await assistant.start()
+    except KeyboardInterrupt:
+        logger.info("shutdown_requested")
+        assistant.stop()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# Config (secrets bor — example saqlanadi)
+config.yaml
+!config.yaml.example
+agentloop.toml
+!agentloop.toml.example
+.env
+.env.*
+!.env.example
+
+# Hardware-specific fayllar (har qurilmada qayta yaratiladi)
+noise.prof
+
+# Model fayllar (katta binary, Bluetooth/USB da o'qitiladi)
+wake_models/*.pkl
+wake_models/*.onnx
+!wake_models/.gitkeep
+
+# Audio temp fayllar
+/tmp/bender_tts/
+/tmp/bender_rec*
+
+# Loglar
+*.log
+.agentloop/
+
+# Build
+node_modules/
+dist/
+build/
+.DS_Store
+
+# IDE
+.idea/
+*.swp
+*.swo

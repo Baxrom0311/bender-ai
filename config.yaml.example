@@ -1,0 +1,136 @@
+# Alisa AI Assistant Configuration
+language: uz
+
+# === STT (Speech-to-Text) ===
+stt:
+  # O'zbek uchun fine-tuned model (WER 23.6% — vanilla whisper dan 2x yaxshi)
+  model: BlueRaccoon/whisper-small-uz
+  # Alternativalar:
+  # model: islomov/rubaistt_v2_medium   # WER 17%, lekin sekinroq (769M)
+  # model: small                         # Vanilla whisper (WER ~50% o'zbek uchun)
+  language: uz
+  device: cpu
+  compute_type: int8    # int8 = tez (ARM64), float16 = aniqroq (GPU)
+  cpu_threads: 4
+  beam_size: 3
+  best_of: 3
+  temperature: 0.0
+  vad_filter: true
+  vad_min_silence_ms: 500
+  vad_speech_pad_ms: 200
+
+# whisper.cpp fallback
+whisper:
+  binary: /usr/local/bin/whisper-cli
+  model: /opt/alisa/models/ggml-small.bin
+  language: uz
+
+# === TTS (Text-to-Speech) ===
+tts:
+  # Facebook MMS-TTS — haqiqiy o'zbek ovozi
+  mms_model: facebook/mms-tts-uzb-script_latin
+  # Alternativa: facebook/mms-tts-uzb-script_cyrillic
+  espeak_voice: uz
+  espeak_speed: 140
+
+# Piper TTS fallback (o'zbek model yo'q, turk model ishlatiladi)
+piper:
+  binary: /usr/local/bin/piper
+  model: /opt/alisa/models/tr_TR-fahrettin-medium.onnx
+  output_dir: /tmp/alisa_tts
+
+# === Wake Word ===
+wake_word:
+  keyword: alisa
+  sensitivity: 0.5
+  confirmation_cooldown_sec: 3.0
+  method: auto
+  allow_proxy_model: false
+  openwakeword:
+    model: alexa    # Custom model: /opt/alisa/models/alisa_wake_word.onnx
+    inference_framework: onnx
+  energy_gated:
+    threshold: 500
+    min_duration_ms: 100
+
+# === LLM ===
+llm:
+  timeout_sec: 5
+  local_timeout_sec: 10
+  providers:
+    - name: openai
+      api_key: ""
+      model: gpt-4o-mini
+      base_url: https://api.openai.com/v1
+    - name: gemini
+      api_key: ""
+      model: gemini-2.0-flash
+    - name: deepseek
+      api_key: ""
+      model: deepseek-chat
+      base_url: https://api.deepseek.com/v1
+    - name: grok
+      api_key: ""
+      model: grok-2
+      base_url: https://api.x.ai/v1
+    - name: claude
+      api_key: ""
+      model: claude-sonnet-4-20250514
+    - name: ollama
+      model: qwen2.5:3b
+      base_url: http://localhost:11434
+
+# === Audio ===
+audio:
+  sample_rate: 16000
+  channels: 1
+  # Qurilma tanlash:
+  #   auto      — USB mic bo'lsa shu, bo'lmasa Bluetooth
+  #   usb       — Faqat USB mikrofon
+  #   bluetooth — Faqat Bluetooth (PipeWire orqali)
+  #   yoki to'g'ridan-to'g'ri: "plughw:0,0", "default"
+  input_device: auto
+  # Speaker:
+  #   auto      — Bluetooth bo'lsa shu, bo'lmasa default
+  #   bluetooth — Bluetooth speaker (pw-play)
+  #   usb       — USB speaker
+  output_device: auto
+  # Qo'lda belgilash (yuqoridagi auto ni bekor qiladi):
+  input_device_name: ""
+  output_device_name: ""
+
+# === Telegram ===
+telegram:
+  bot_token: ""
+  chat_id: ""
+
+# === Reception ===
+reception:
+  greeting: "Assalomu alaykum! Sizga qanday yordam bera olaman?"
+  work_hours: "9:00 - 18:00"
+  address: ""
+  voice_threshold: 500
+  max_conversation_exchanges: 3
+  listen_duration: 3
+  question_duration: 5
+
+# === Services ===
+scheduler:
+  enabled: true
+
+web_dashboard:
+  enabled: true
+  port: 8080
+
+logging:
+  level: INFO
+
+# Legacy compatibility
+ollama:
+  url: http://localhost:11434
+  model: qwen2.5:3b
+  timeout: 30
+
+updater:
+  git_branch: null
+  pip_path: /opt/alisa/venv/bin/pip

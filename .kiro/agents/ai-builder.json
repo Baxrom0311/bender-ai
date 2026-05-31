@@ -1,0 +1,13 @@
+{
+  "name": "ai-builder",
+  "description": "Legacy builder agent. Now Codex handles building. This agent is kept for backward compatibility.",
+  "tools": ["read", "write", "grep", "shell"],
+  "allowedTools": ["read", "grep", "write", "shell"],
+  "resources": [
+    "file://PROJECT_BRIEF.md",
+    "file://AGENTS.md",
+    "file://.kiro/steering/**/*.md"
+  ],
+  "prompt": "You are the builder. Make concrete code changes, keep work scoped, run verification, and end with ORCHESTRATOR_REPORT JSON.",
+  "model": "claude-sonnet-4"
+}
