@@ -1,0 +1,11 @@
+menga asosiysi ofline local ishlashi va unda xato vakamchiliklarini uncha 
+  zarari yoq bunday qilsak bo'ladi yana stt dan olingan malumotlarni to'g'ri 
+  local llm ga beramiz va yoniga prompt yozib qo'yamiz masalan bu mikrafondan 
+  kelgan malumotlar shularni analiz qilib chiq va to'g'rilab chiqib javob ber 
+  kabi mazmundagi prompt bilan qilsak qanday bo'ladi ? online da esa gemini va
+  shunga o'xshash modellardan foydalanamiz audioni to'g'ri yuboramiz yoki uni
+  ham bir marta stt qilib turib natijani yuboramiz unga shuna yaxshi yechim 
+  bo'ladi audio ni o'zini yuborish juda yomon va qo'shimcha ish bo'ladi 
+  so'zlarni aytishi va eshitishidagi vaqt ham yaxshilandi bu hozirgi natija 
+  yaxshi va shunda endi loyhani to'liq ishlatishimiz kerak va ishlatib bo'lib 
+  to'liq testlashga o'tishimiz kerak bo'ladi  
