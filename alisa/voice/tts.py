@@ -5,6 +5,7 @@ engine: online  → edge-tts asosiy, espeak-ng zahira
 engine: auto    → edge-tts urinadi, muvaffaqiyatsiz bo'lsa espeak-ng
 """
 
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -16,9 +17,25 @@ from alisa.core.config import get_config
 logger = structlog.get_logger()
 
 
+def _clean_for_tts(text: str) -> str:
+    """Matnni TTS uchun tozalash (humanoid_robot dan olingan).
+    Markdown, kod bloklar, URL lar va maxsus belgilarni olib tashlaydi.
+    """
+    text = re.sub(r"```[\s\S]*?```", " ", text)
+    text = re.sub(r"`[^`]*`", " ", text)
+    text = re.sub(r"[*_#>\[\]\(\)]", " ", text)
+    text = re.sub(r"https?://\S+", " ", text)
+    text = re.sub(r"[{}<>]", " ", text)
+    text = re.sub(r"\s*-\s*", ", ", text)
+    text = re.sub(r"([!?.,])\1+", r"\1", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
 def synthesize(text: str, lang: str = 'uz') -> Optional[str]:
     if not text or not text.strip():
         return None
+    text = _clean_for_tts(text)
     cfg = get_config().get('tts', {})
     engine = cfg.get('engine', 'espeak')
 

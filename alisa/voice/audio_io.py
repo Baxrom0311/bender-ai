@@ -1,16 +1,21 @@
-"""Audio I/O — ALSA (USB) va PipeWire (Bluetooth) qo'llab-quvvatlash.
+"""Audio I/O — ALSA (USB) va PipeWire (Bluetooth) + WebRTC preprocessing.
 
 Qurilma prefikslari:
   "plughw:X,Y"  — ALSA to'g'ridan-to'g'ri (USB mic/speaker)
   "pw:NODE"     — PipeWire node (Bluetooth speaker/mic)
   "default"     — tizim default qurilmasi
 
+WebRTC preprocessing (linux-voice-assistant dan olingan):
+  - AGC (Automatic Gain Control) — past ovozni avtomatik kuchaytiradi
+  - Noise Suppression — fon shovqinini filtrlab tashlaydi
+  - 10ms framelarda ishlaydi (160 samples × 2 bytes = 320 bytes/frame)
+
 Config (config.yaml):
   audio:
-    input_device:  auto        # auto | usb | bluetooth | "plughw:0,0"
-    output_device: auto        # auto | bluetooth | "plughw:X,Y"
-    input_device_name:  ""     # to'g'ridan-to'g'ri belgilash (input_device ni bekor qiladi)
-    output_device_name: ""     # to'g'ridan-to'g'ri belgilash (output_device ni bekor qiladi)
+    input_device:  auto
+    output_device: auto
+    webrtc_agc:   2   # AGC darajasi 0-3 (0=o'chirilgan, 3=maksimal)
+    webrtc_ns:    2   # Noise Suppression 0-3
 """
 
 import asyncio
@@ -28,10 +33,90 @@ import structlog
 
 from alisa.core.config import get_config
 
+# ─── WebRTC Audio Processor (linux-voice-assistant dan ilhomlangan) ───────────
+
+try:
+    from webrtc_noise_gain import AudioProcessor as _WebRTCAP
+    _WEBRTC_OK = True
+except ImportError:
+    _WEBRTC_OK = False
+
+
+class WebRTCProcessor:
+    """AGC + Noise Suppression — 10ms framelarda ishlaydi.
+
+    agc_level : 0-3  (0=off, 3=maksimal kuchaytirish)
+    ns_level  : 0-3  (0=off, 3=maksimal tozalash)
+    """
+    FRAME_BYTES = 320   # 160 samples × 2 byte (16kHz, 16-bit mono, 10ms)
+
+    def __init__(self, agc_level: int = 2, ns_level: int = 2):
+        if not _WEBRTC_OK:
+            self._apm = None
+            return
+        self._apm = _WebRTCAP(agc_level, ns_level)
+        self._buf = bytearray()
+
+    @property
+    def available(self) -> bool:
+        return self._apm is not None
+
+    def process(self, raw_bytes: bytes) -> bytes:
+        """Raw PCM bytes → WebRTC processed bytes."""
+        if not self._apm:
+            return raw_bytes
+        self._buf.extend(raw_bytes)
+        out = []
+        while len(self._buf) >= self.FRAME_BYTES:
+            frame = bytes(self._buf[:self.FRAME_BYTES])
+            del self._buf[:self.FRAME_BYTES]
+            result = self._apm.Process10ms(frame)
+            out.append(result.audio)
+        return b"".join(out)
+
+    def process_wav(self, wav_bytes: bytes) -> bytes:
+        """To'liq WAV → WebRTC → WAV."""
+        if not self._apm:
+            return wav_bytes
+        try:
+            buf = io.BytesIO(wav_bytes)
+            with wave.open(buf) as wf:
+                params = wf.getparams()
+                raw = wf.readframes(wf.getnframes())
+            processed = self.process(raw)
+            out = io.BytesIO()
+            with wave.open(out, 'wb') as wf2:
+                wf2.setparams(params)
+                wf2.writeframes(processed)
+            return out.getvalue()
+        except Exception:
+            return wav_bytes
+
+
+def _make_webrtc() -> WebRTCProcessor:
+    cfg = get_config().get("audio", {})
+    agc = int(cfg.get("webrtc_agc", 2))
+    ns  = int(cfg.get("webrtc_ns",  2))
+    p = WebRTCProcessor(agc, ns)
+    if p.available:
+        logger.info("webrtc_processor_ready", agc=agc, ns=ns)
+    else:
+        logger.warning("webrtc_not_available", hint="pip install webrtc-noise-gain")
+    return p
+
 logger = structlog.get_logger()
 
 SAMPLE_RATE = 16000
 CHANNELS    = 1
+
+# Startup da WebRTC processor yaratamiz
+_webrtc: Optional[WebRTCProcessor] = None
+
+def _get_webrtc() -> WebRTCProcessor:
+    global _webrtc
+    if _webrtc is None:
+        _webrtc = _make_webrtc()
+    return _webrtc
 
 
 # ─── PipeWire qurilma topish ──────────────────────────────────────────────────
@@ -313,6 +398,15 @@ def record_audio(duration_sec: float = 5.0, denoise: bool = True) -> bytes:
             logger.error("record_failed", stderr=r.stderr[:100].decode(errors="ignore"))
             return b""
 
+        # WebRTC preprocessing
+        webrtc = _get_webrtc()
+        if webrtc.available:
+            with open(tmp_path, "rb") as f:
+                raw = f.read()
+            processed = webrtc.process_wav(raw)
+            with open(tmp_path, "wb") as f:
+                f.write(processed)
+
         if denoise:
             tmp_path = _apply_noise_reduction(tmp_path)
 
@@ -410,6 +504,7 @@ def record_until_silence(
 
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
+    webrtc    = _get_webrtc()
     frames         = []
     silence_count  = 0
     speech_started = False
@@ -421,6 +516,10 @@ def record_until_silence(
             if not chunk or len(chunk) < chunk_bytes:
                 break
             chunks_done += 1
+
+            # WebRTC AGC + Noise Suppression (real-time, 10ms frames)
+            if webrtc.available:
+                chunk = webrtc.process(chunk) or chunk
 
             samples = np.frombuffer(chunk, dtype=np.int16).astype(np.float32)
             rms = np.sqrt(np.mean(samples ** 2))
