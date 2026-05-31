@@ -20,7 +20,6 @@ from alisa.core.validator import validate_system, get_system_info
 from alisa.brain.llm_manager import get_llm_manager
 from alisa.services.health import get_system_stats, check_memory_pressure
 from alisa.voice.audio_io import test_audio_devices
-from alisa.telegram.bot import AlisaBot
 from alisa.core.assistant import AlisaAssistant
 
 logger = structlog.get_logger()
@@ -43,9 +42,7 @@ class PiDeploymentTester:
             ("config_validation", self.test_config_validation),
             ("llm_providers", self.test_llm_providers),
             ("audio_system", self.test_audio_system),
-            ("voice_pipeline", self.test_voice_pipeline),
-            ("telegram_bot", self.test_telegram_bot),
-            ("memory_management", self.test_memory_management),
+            ("voice_pipeline", self.test_voice_pipeline),            ("memory_management", self.test_memory_management),
             ("performance_benchmarks", self.test_performance_benchmarks),
             ("integration_test", self.test_integration),
         ]
@@ -97,8 +94,7 @@ class PiDeploymentTester:
         try:
             config = get_config()
             
-            # Check critical config sections
-            required_sections = ["llm", "whisper", "piper", "telegram"]
+            # Check critical config sections        required_sections = ["llm", "whisper", "piper"]
             missing_sections = [s for s in required_sections if s not in config]
             
             if missing_sections:
@@ -215,30 +211,6 @@ class PiDeploymentTester:
             }
         except Exception as e:
             return {"status": "failed", "error": str(e)}
-    
-    async def test_telegram_bot(self) -> Dict:
-        """Test Telegram bot initialization."""
-        try:
-            # Only test if token is configured
-            if not os.environ.get('TELEGRAM_BOT_TOKEN'):
-                return {
-                    "status": "skipped",
-                    "reason": "TELEGRAM_BOT_TOKEN not configured"
-                }
-            
-            # Create assistant for bot
-            assistant = AlisaAssistant()
-            
-            # Test bot initialization (don't start it)
-            bot = AlisaBot(assistant=assistant)
-            
-            return {
-                "status": "passed",
-                "bot_initialized": True
-            }
-        except Exception as e:
-            return {"status": "failed", "error": str(e)}
-    
     async def test_memory_management(self) -> Dict:
         """Test memory management and monitoring."""
         try:

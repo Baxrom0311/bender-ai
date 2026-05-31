@@ -4,7 +4,6 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Alisa is a local Uzbek-language voice assistant running on Raspberry Pi 5 (8GB RAM). It supports voice, Telegram bot, and reception modes. The codebase also contains an AI agent orchestrator (`ai_orchestrator/`) for running Kiro+Codex build loops — that is a separate tool, not part of the voice assistant itself.
 
 ## Commands
 
@@ -16,7 +15,6 @@ bash start.sh
 # Direct (voice mode only)
 .venv/bin/python main.py --mode voice
 
-# Other modes: telegram, reception, all
 .venv/bin/python main.py --mode all --log-level DEBUG
 ```
 
@@ -54,7 +52,6 @@ Copy `config.yaml.example` to `config.yaml` and fill in API keys. Key sections:
 - `wake_word` — detection method priority: Porcupine → openWakeWord → energy+STT
 - `llm.providers` — ordered list; providers without `api_key` are silently skipped
 - `audio.input_device_name` / `audio.output_device_name` — override auto-detected ALSA devices
-- `telegram.bot_token` / `TELEGRAM_BOT_TOKEN` env var — required for Telegram mode
 - `home_assistant.url` + `home_assistant.token` — optional HA REST API integration
 
 ## Architecture
@@ -78,7 +75,6 @@ Wake word detected
 
 **`alisa/core/`** — Singleton infrastructure
 - `config.py` — `get_config()` loads `config.yaml`, returns cached dict
-- `assistant.py` — `AlisaAssistant`: main loop, `_think()` shared by voice and Telegram
 - `language.py` — `detect_language()` (uz/ru/en), `get_system_prompt(lang)`
 - `memory_manager.py` — periodic cleanup of in-memory conversation history
 
@@ -102,7 +98,6 @@ Wake word detected
 - `scheduler.py` — daily news, health checks
 - `error_recovery.py` — `ErrorRecoveryContext` async context manager, severity levels
 
-**`alisa/telegram/`** — `AlisaBot` uses `assistant.process_text()` (same `_think()` logic as voice)
 
 **`alisa/reception/`** — `ReceptionGreeter` for office reception use case
 

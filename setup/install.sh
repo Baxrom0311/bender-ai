@@ -168,7 +168,6 @@ sudo chown root:alisa /etc/alisa
 sudo chmod 750 /etc/alisa
 sudo tee /etc/alisa/environment > /dev/null << EOF
 # Alisa AI Assistant Environment Variables
-# Uncomment and set these for Telegram bot functionality:
 # TELEGRAM_BOT_TOKEN=your_bot_token_here
 # TELEGRAM_CHAT_ID=your_chat_id_here
 EOF
@@ -206,7 +205,6 @@ fi
 
 echo ""
 echo "Next steps:"
-echo "1. Configure Telegram bot (optional):"
 echo "   sudo nano /etc/alisa/environment"
 echo "2. Start Alisa service:"
 echo "   sudo systemctl start alisa"

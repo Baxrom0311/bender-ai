@@ -71,10 +71,6 @@ def validate_system() -> Tuple[bool, List[str]]:
     if whisper_binary and not shutil.which(whisper_binary) and not Path(whisper_binary).exists():
         warnings.append(f"whisper.cpp fallback binary not found: {whisper_binary}")
 
-    # --- Telegram ---
-    if config.get("telegram", {}).get("bot_token") and not config.get("telegram", {}).get("chat_id"):
-        warnings.append("Telegram bot_token set but chat_id missing")
-
     if warnings:
         logger.warning("system_validation_warnings", warnings=warnings)
 

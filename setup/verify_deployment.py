@@ -174,37 +174,6 @@ def check_system_prompt():
         return [("❌", f"System prompt check failed: {e}")]
 
 
-def check_telegram_handlers():
-    """Check Telegram bot handlers."""
-    try:
-        # Check if telegram bot module can be imported
-        from alisa.telegram.bot import AlisaBot
-        
-        checks = []
-        
-        # Check if key handler methods exist in AlisaBot class
-        if hasattr(AlisaBot, 'status_command'):
-            checks.append(("✅", "Telegram /status handler available"))
-        else:
-            checks.append(("❌", "Telegram /status handler missing"))
-            
-        if hasattr(AlisaBot, 'providers_command'):
-            checks.append(("✅", "Telegram /providers handler available"))
-        else:
-            checks.append(("❌", "Telegram /providers handler missing"))
-            
-        if hasattr(AlisaBot, 'ask_command'):
-            checks.append(("✅", "Telegram /ask handler available"))
-        else:
-            checks.append(("⚠️", "Telegram /ask handler not found (may be in message handler)"))
-        
-        return checks
-        
-    except ImportError as e:
-        return [("❌", f"Telegram module import failed: {e}")]
-    except Exception as e:
-        return [("❌", f"Telegram check failed: {e}")]
-
 
 def check_hardware_requirements():
     """Check hardware-specific requirements (Pi-only)."""
@@ -259,10 +228,6 @@ def main():
         print(f"  {status} {message}")
         all_checks.append((status, message))
     print()
-    
-    print("📱 Telegram Bot Checks:")
-    telegram_checks = check_telegram_handlers()
-    for status, message in telegram_checks:
         print(f"  {status} {message}")
         all_checks.append((status, message))
     print()

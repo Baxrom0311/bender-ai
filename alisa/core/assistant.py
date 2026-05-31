@@ -304,7 +304,7 @@ class BenderAssistant:
                     self._barge_in = False
     
     async def process_text(self, text: str) -> str:
-        """Process text input directly (for Telegram bot)."""
+        """Process text input directly."""
         async with ErrorRecoveryContext("text_processing", ErrorSeverity.MEDIUM):
             async with self.performance_monitor.measure("text_processing"):
                 try:

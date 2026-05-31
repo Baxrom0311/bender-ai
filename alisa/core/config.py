@@ -86,11 +86,7 @@ _DEFAULTS = {
             "min_duration_ms": 100,
         },
     },
-    "telegram": {
-        "bot_token": None,
-        "chat_id": None,
-    },
-    "reception": {
+        "reception": {
         "voice_threshold": 500,
         "max_conversation_exchanges": 3,
         "listen_duration": 3,
@@ -156,13 +152,7 @@ def get_config(config_path: str | None = None) -> dict:
         logger.info("config_using_defaults", path=str(path))
 
     # Override with environment variables
-    if os.environ.get("TELEGRAM_BOT_TOKEN"):
-        config["telegram"]["bot_token"] = os.environ["TELEGRAM_BOT_TOKEN"]
-    if os.environ.get("TELEGRAM_CHAT_ID"):
-        config["telegram"]["chat_id"] = os.environ["TELEGRAM_CHAT_ID"]
     if os.environ.get("OPENAI_API_KEY"):
-        config["openai"]["api_key"] = os.environ["OPENAI_API_KEY"]
-        # Also update in providers list
         for provider in config.get("llm", {}).get("providers", []):
             if provider.get("name") == "openai":
                 provider["api_key"] = os.environ["OPENAI_API_KEY"]

@@ -212,7 +212,6 @@ def setup_default_recovery_strategies():
     # Register default strategies
     manager.register_recovery_strategy("llm_manager", restart_component_strategy)
     manager.register_recovery_strategy("voice_pipeline", restart_component_strategy)
-    manager.register_recovery_strategy("telegram_bot", restart_component_strategy)
     manager.register_recovery_strategy("web_dashboard", restart_component_strategy)
     manager.register_recovery_strategy("memory_manager", clear_cache_strategy)
     

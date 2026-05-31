@@ -22,7 +22,7 @@ class TestSetupConfig:
         # Check all required top-level keys
         required_keys = [
             "whisper", "piper", "ollama", "audio", 
-            "wake_word", "telegram", "reception", "scheduler"
+            "wake_word", "reception", "scheduler"
         ]
         for key in required_keys:
             assert key in config, f"config.yaml.example missing key: {key}"

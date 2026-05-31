@@ -5,7 +5,6 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from alisa.core.assistant import AlisaAssistant
-from alisa.telegram.bot import AlisaBot
 from alisa.reception.greeter import ReceptionGreeter
 
 
@@ -25,29 +24,13 @@ class TestIntegration:
         assert assistant.is_running is False
     
     @pytest.mark.asyncio
-    async def test_telegram_bot_initialization(self):
-        """Test that Telegram bot can be initialized with assistant."""
-        assistant = AlisaAssistant()
-        greeter = ReceptionGreeter()
-        
-        with patch.dict('os.environ', {'TELEGRAM_BOT_TOKEN': 'test_token'}):
-            bot = AlisaBot(assistant=assistant, greeter=greeter)
-            
-            assert bot is not None
-            assert bot.assistant is assistant
-            assert bot.greeter is greeter
-    
-    @pytest.mark.asyncio
     async def test_reception_greeter_initialization(self):
         """Test that reception greeter can be initialized."""
         async def mock_notifier(message):
             pass
+        greeter = ReceptionGreeter()
         
-        greeter = ReceptionGreeter(telegram_notifier=mock_notifier)
-        
-        assert greeter is not None
-        assert greeter.telegram_notifier is mock_notifier
-    
+        assert greeter is not None    
     @pytest.mark.asyncio
     async def test_assistant_think_fallback(self):
         """Test that assistant handles no providers gracefully."""
@@ -79,8 +62,7 @@ class TestIntegration:
         
         async def mock_notifier(message):
             notifications.append(message)
-        
-        greeter = ReceptionGreeter(telegram_notifier=mock_notifier)
+        greeter = ReceptionGreeter()
         
         # Handle a guest - this should work without external dependencies
         await greeter._handle_guest()

@@ -65,7 +65,6 @@ class TestPiDeploymentTester:
                 "llm": {"providers": [{"api_key": "test"}, {"api_key": ""}]},
                 "whisper": {},
                 "piper": {},
-                "telegram": {}
             }
             
             result = await tester.test_config_validation()
@@ -153,27 +152,6 @@ class TestPiDeploymentTester:
                 assert result["tts_working"] is True
     
     @pytest.mark.asyncio
-    async def test_telegram_bot_no_token(self, tester):
-        """Test Telegram bot test without token."""
-        with patch.dict('os.environ', {}, clear=True):
-            result = await tester.test_telegram_bot()
-            
-            assert result["status"] == "skipped"
-            assert "TELEGRAM_BOT_TOKEN not configured" in result["reason"]
-    
-    @pytest.mark.asyncio
-    async def test_telegram_bot_with_token(self, tester):
-        """Test Telegram bot test with token."""
-        with patch.dict('os.environ', {'TELEGRAM_BOT_TOKEN': 'test_token'}), \
-             patch('setup.pi_deployment_test.AlisaAssistant') as mock_assistant, \
-             patch('setup.pi_deployment_test.AlisaBot') as mock_bot:
-            
-            result = await tester.test_telegram_bot()
-            
-            assert result["status"] == "passed"
-            assert result["bot_initialized"] is True
-    
-    @pytest.mark.asyncio
     async def test_memory_management(self, tester):
         """Test memory management testing."""
         with patch('setup.pi_deployment_test.get_system_stats') as mock_stats, \
@@ -234,8 +212,7 @@ class TestPiDeploymentTester:
             'test_llm_providers',
             'test_audio_system',
             'test_voice_pipeline',
-            'test_telegram_bot',
-            'test_memory_management',
+                        'test_memory_management',
             'test_performance_benchmarks',
             'test_integration'
         ]
@@ -259,9 +236,7 @@ class TestPiDeploymentTester:
         tester.test_config_validation = AsyncMock(return_value={"status": "failed", "error": "Config error"})
         tester.test_llm_providers = AsyncMock(return_value={"status": "passed"})
         tester.test_audio_system = AsyncMock(return_value={"status": "warning", "warnings": ["Audio warning"]})
-        tester.test_voice_pipeline = AsyncMock(return_value={"status": "passed"})
-        tester.test_telegram_bot = AsyncMock(return_value={"status": "passed"})
-        tester.test_memory_management = AsyncMock(return_value={"status": "passed"})
+        tester.test_voice_pipeline = AsyncMock(return_value={"status": "passed"})        tester.test_memory_management = AsyncMock(return_value={"status": "passed"})
         tester.test_performance_benchmarks = AsyncMock(return_value={"status": "passed"})
         tester.test_integration = AsyncMock(return_value={"status": "passed"})
         

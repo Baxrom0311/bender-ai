@@ -10,7 +10,6 @@ Bluetooth speaker, USB/BT mikrofon, va ko'plab LLM provayderlarni qo'llab-quvvat
 - **LLM** — Fallback zanjiri: Gemini → DeepSeek → Grok → Claude → Ollama (local)
 - **TTS** — edge-tts (Sardor/Madina ovozi, online) → espeak-ng (offline zahira)
 - **Audio** — Bluetooth speaker (PipeWire) + USB mic yoki BT mic
-- **Telegram bot** — `/ask`, `/status`, `/memory` buyruqlari
 - **Home Assistant** — O'zbek ovoz buyruqlari orqali smart home boshqaruvi
 - **Web panel** — `http://localhost:8080` (sozlamalar, monitoring)
 
@@ -38,14 +37,11 @@ bash start.sh
 ## Ishga Tushirish
 
 ```bash
-# Barcha rejimlar (voice + telegram + reception + web)
 python main.py --mode all
 
 # Faqat ovoz rejimi
 python main.py --mode voice
 
-# Faqat Telegram
-python main.py --mode telegram
 
 # Background sifatida (systemd)
 systemctl --user start alisa
@@ -137,7 +133,6 @@ bender-ai/
 │   ├── voice/           — STT, TTS, wake word, audio I/O
 │   ├── brain/           — LLM manager, provayderlar, xotira
 │   ├── services/        — HA, scheduler, web panel, health
-│   ├── telegram/        — Telegram bot
 │   └── reception/       — Resepsiya rejimi
 │
 ├── scripts/             — Yordamchi skriptlar
@@ -152,7 +147,6 @@ bender-ai/
 │
 ├── docs/                — Hujjatlar
 │   ├── home_assistant.md
-│   ├── telegram.md
 │   └── deployment.md
 │
 └── tests/               — Testlar
@@ -169,7 +163,6 @@ bender-ai/
 | `audio.output_device` | `auto` / `bluetooth` |
 | `wake_word.keyword` | Wake word (`bender`) |
 | `llm.providers` | LLM provayderlar (API kalitlari bilan) |
-| `telegram.bot_token` | Telegram bot tokeni |
 
 ## Muhim Eslatmalar
 

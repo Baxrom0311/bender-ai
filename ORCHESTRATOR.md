@@ -10,7 +10,6 @@ The main orchestrator (`main.py`) provides a unified entry point for running all
 
 # Run specific mode
 ./main.py --mode voice      # Voice assistant only
-./main.py --mode telegram   # Telegram bot only  
 ./main.py --mode reception  # Reception mode only
 
 # Set log level
@@ -19,17 +18,12 @@ The main orchestrator (`main.py`) provides a unified entry point for running all
 
 ## Environment Variables
 
-- `TELEGRAM_BOT_TOKEN` - Required for Telegram functionality
-- `TELEGRAM_CHAT_ID` - Optional, for notifications
 
 ## Modes
 
 1. **Voice Mode**: Wake word detection → STT → LLM → TTS
-2. **Telegram Mode**: Bot for remote control and text interaction
-3. **Reception Mode**: Guest greeting with Telegram notifications
 
 When running all modes together, they work in coordination:
-- Reception mode sends notifications via Telegram
 - All modes share the same AI assistant for consistent responses
 - Graceful shutdown handles all components properly
 

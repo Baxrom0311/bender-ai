@@ -239,34 +239,6 @@ class TestBriefAcceptanceCriteria:
         uzbek_indicators = ["Sen", "Alisa", "o'zbek", "tilida", "gaplashasan"]
         found_uzbek = any(word in ALISA_SYSTEM_PROMPT_UZ for word in uzbek_indicators)
         assert found_uzbek, "System prompt should contain Uzbek language indicators"
-
-    def test_uzbek_system_prompt_wired_to_telegram_path(self):
-        """Uzbek system prompt is wired into Telegram path."""
-        # This is tested indirectly through the assistant module
-        # which both voice and telegram paths use
-        from alisa.core.assistant import ALISA_SYSTEM_PROMPT_UZ
-        assert ALISA_SYSTEM_PROMPT_UZ is not None
-
-    def test_telegram_handlers_registered(self):
-        """Required Telegram command handlers are registered."""
-        reset_config()
-        
-        # Mock telegram config
-        with patch.dict(os.environ, {'TELEGRAM_BOT_TOKEN': 'fake_token', 'TELEGRAM_CHAT_ID': 'fake_chat'}):
-            with patch('telegram.ext.Application.builder') as mock_builder:
-                mock_app = MagicMock()
-                mock_builder.return_value.token.return_value.build.return_value = mock_app
-                
-                from alisa.telegram.bot import AlisaBot
-                bot = AlisaBot()
-                
-                # The handlers are registered in start_bot method
-                # For this test, we'll check that the class has the required command methods
-                required_commands = ["ask", "status", "providers", "mode"]
-                for cmd in required_commands:
-                    method_name = f"{cmd}_command"
-                    assert hasattr(bot, method_name), f"Missing command method: {method_name}"
-
     def test_config_language_is_uzbek(self):
         """Top-level language is set to 'uz'."""
         reset_config()
@@ -356,26 +328,6 @@ class TestBriefAcceptanceCriteria:
         # Should have reasonable defaults
         assert detector.energy_threshold > 0
         assert detector.min_duration_ms > 0
-
-    def test_telegram_mode_command_exists(self):
-        """Telegram /mode command exists and works."""
-        reset_config()
-        
-        # Mock telegram config
-        with patch.dict(os.environ, {'TELEGRAM_BOT_TOKEN': 'fake_token', 'TELEGRAM_CHAT_ID': 'fake_chat'}):
-            with patch('telegram.ext.Application.builder') as mock_builder:
-                mock_app = MagicMock()
-                mock_builder.return_value.token.return_value.build.return_value = mock_app
-                
-                from alisa.telegram.bot import AlisaBot
-                bot = AlisaBot()
-                
-                # Should have mode command method
-                assert hasattr(bot, "mode_command")
-                
-                # Mode command should be callable
-                assert callable(getattr(bot, "mode_command"))
-
     def test_config_has_all_brief_required_sections(self):
         """Config has all sections mentioned in PROJECT_BRIEF."""
         reset_config()
@@ -384,7 +336,7 @@ class TestBriefAcceptanceCriteria:
         # All sections from PROJECT_BRIEF config.yaml example
         required_sections = [
             "language", "wake_word", "llm", "whisper", "piper", 
-            "ollama", "audio", "telegram", "reception", "scheduler",
+            "ollama", "audio", "reception", "scheduler",
             "web_dashboard", "logging", "updater"
         ]
         

@@ -1,7 +1,7 @@
 """Tests for reception greeter."""
 
 import pytest
-from unittest.mock import Mock, patch, AsyncMock
+from unittest.mock import MagicMock, patch, AsyncMock
 from alisa.reception.greeter import ReceptionGreeter
 
 
@@ -10,8 +10,7 @@ class TestReceptionGreeter:
     
     def setup_method(self):
         """Set up test fixtures."""
-        self.telegram_notifier = AsyncMock()
-        self.greeter = ReceptionGreeter(telegram_notifier=self.telegram_notifier)
+        self.greeter = ReceptionGreeter()
     
     def teardown_method(self):
         """Clean up test fixtures."""
@@ -20,9 +19,7 @@ class TestReceptionGreeter:
             self.greeter.stop_reception_mode()
     
     def test_init(self):
-        """Test greeter initialization."""
-        assert self.greeter.telegram_notifier == self.telegram_notifier
-        assert not self.greeter.is_active
+        """Test greeter initialization."""        assert not self.greeter.is_active
         assert self.greeter.guest_log == []
     
     def test_stop_reception_mode(self):
@@ -167,7 +164,4 @@ class TestReceptionGreeter:
         assert len(self.greeter.guest_log) == 1
         assert self.greeter.guest_log[0]["greeted"] is True
         
-        # Should send notification
-        self.telegram_notifier.assert_called_once()
-        notification_text = self.telegram_notifier.call_args[0][0]
-        assert "Mehmon keldi" in notification_text
+        # Should send notification        assert "Mehmon keldi" in notification_text

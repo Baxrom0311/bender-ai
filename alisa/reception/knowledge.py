@@ -37,7 +37,7 @@ class KnowledgeBase:
                     r"number",
                     r"aloqa"
                 ],
-                "answer": "Telefon raqamimiz: +998 71 123-45-67. Telegram: @alisa_reception"
+                "answer": "Telefon raqamimiz: +998 71 123-45-67"
             },
             "xizmatlar": {
                 "patterns": [
