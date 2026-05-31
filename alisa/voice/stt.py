@@ -89,7 +89,7 @@ def _normalize_audio(wav_bytes: bytes, target_rms: float = 3000.0) -> bytes:
         if rms < 50:  # Deyarli jim — kuchaytirmasdan qaytaramiz
             return wav_bytes
 
-        if rms >= target_rms * 0.4:  # WebRTC AGC allaqachon kuchaytirgan bo'lsa
+        if rms >= target_rms * 0.8:  # faqat yetarli signal bo'lsa o'tkazadi
             return wav_bytes
 
         # Kuchaytirish koeffitsienti (WebRTC dan keyin ko'p kuchaytirish shart emas)
@@ -194,7 +194,7 @@ def transcribe(wav_bytes: bytes, wake_word_mode: bool = False) -> str:
         word_count   = len(local_clean.split()) if local_clean else 0
 
         # Yetarli natija → qaytaramiz (Gemini API ni kutmaymiz)
-        if word_count >= 2:
+        if word_count >= 4:
             return local_clean
 
         # Natija juda qisqa/bo'sh → Gemini bilan sinab ko'ramiz

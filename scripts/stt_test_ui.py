@@ -75,11 +75,18 @@ select{background:#0f1117;border:1px solid #2a2d3e;color:#e2e8f0;
     <div class="label">Eshitildi</div>
     <div class="text" id="res-text"></div>
     <div class="metrics" id="metrics"></div>
-    <button id="play-btn" onclick="playback()"
-      style="margin-top:14px;background:#1e293b;border:1px solid #6c63ff;color:#6c63ff;
-             border-radius:8px;padding:8px 20px;cursor:pointer;font-size:14px;display:none">
-      ▶&nbsp; Ovozni eshitish
-    </button>
+    <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
+      <button id="play-btn" onclick="playback()"
+        style="background:#1e293b;border:1px solid #6c63ff;color:#6c63ff;
+               border-radius:8px;padding:8px 20px;cursor:pointer;font-size:14px;display:none">
+        ▶&nbsp; Ovozni eshitish
+      </button>
+      <button id="gemini-btn" onclick="retryGemini()"
+        style="background:#1e293b;border:1px solid #22c55e;color:#22c55e;
+               border-radius:8px;padding:8px 20px;cursor:pointer;font-size:14px;display:none">
+        🤖&nbsp; Gemini bilan sinab ko'r
+      </button>
+    </div>
   </div>
 </div>
 
@@ -135,13 +142,17 @@ function showResult(d) {
     resText.className = 'text';
     document.getElementById('status').textContent = '✓ Tayyor!';
   } else {
-    resText.textContent = d.rms < 300 ? 'Ovoz juda past — mic ga yaqin gapiring' : 'Nutq aniqlanmadi';
+    resText.textContent = d.rms < 120 ? 'Ovoz juda past — mic ga yaqin gapiring' : 'Nutq aniqlanmadi';
     resText.className = 'text empty';
     document.getElementById('status').textContent = '⚠ Eshitilmadi';
   }
   // Playback tugmasini ko'rsatish
-  const playBtn = document.getElementById('play-btn');
-  if (d.has_audio) { playBtn.style.display = 'inline-block'; }
+  const playBtn   = document.getElementById('play-btn');
+  const geminiBtn = document.getElementById('gemini-btn');
+  if (d.has_audio) {
+    playBtn.style.display   = 'inline-block';
+    geminiBtn.style.display = 'inline-block';
+  }
 
   const rmsOk = d.rms > 500;
   const snrOk = d.snr > 8;
@@ -163,6 +174,26 @@ function showResult(d) {
       <div class="lbl">So'z</div>
     </div>
   `;
+}
+
+async function retryGemini() {
+  const btn = document.getElementById('gemini-btn');
+  btn.disabled = true;
+  btn.textContent = '⏳ Gemini...';
+  try {
+    const res = await fetch('/gemini');
+    const d = await res.json();
+    const resText = document.getElementById('res-text');
+    if (d.text) {
+      resText.textContent = '🤖 Gemini: ' + d.text;
+      resText.className = 'text';
+    } else {
+      resText.textContent = '🤖 Gemini: eshitilmadi';
+      resText.className = 'text empty';
+    }
+  } catch(e) {}
+  btn.disabled = false;
+  btn.textContent = '🤖\xa0 Gemini bilan sinab ko\'r';
 }
 
 async function playback() {
@@ -223,8 +254,12 @@ async def handle_record(req):
 
     rms  = float(np.sqrt(np.mean(raw ** 2)))
     peak = float(np.max(np.abs(raw)))
-    bg   = float(np.sqrt(np.mean(raw[-8000:] ** 2)))
-    snr  = float(20 * np.log10(rms / (bg + 1)))
+
+    # Background: 0.5s bo'laklardagi MINIMUM RMS (eng jim qism)
+    seg = 8000
+    seg_rms = [np.sqrt(np.mean(raw[i:i+seg]**2)) for i in range(0, max(1,len(raw)-seg), seg//2)]
+    bg = float(min(seg_rms)) if seg_rms else rms
+    snr = float(20 * np.log10(rms / (bg + 1)))
 
     # Eski faylni o'chirib, yangi saqlash
     if _last_wav and os.path.exists(_last_wav):
@@ -232,7 +267,7 @@ async def handle_record(req):
     _last_wav = p
 
     text = ''
-    if rms > 150:
+    if rms > 80:  # 150 dan 80 ga — faqat to'liq jimlik o'tkazmaydi
         from alisa.voice.stt import transcribe
         with open(p, 'rb') as f:
             audio_bytes = f.read()
@@ -246,6 +281,20 @@ async def handle_record(req):
         'bg':   bg,
         'has_audio': True,
     })
+
+
+async def handle_gemini(req):
+    """Oxirgi yozilgan ovozni Gemini STT bilan qayta tahlil qilish."""
+    global _last_wav
+    if not _last_wav or not os.path.exists(_last_wav):
+        return web.json_response({'text': '', 'error': 'Fayl yo\'q'})
+    from alisa.voice.stt import _transcribe_gemini, _normalize_audio
+    from alisa.voice.audio_io import _get_webrtc
+    with open(_last_wav, 'rb') as f:
+        raw = f.read()
+    processed = _normalize_audio(_get_webrtc().process_wav(raw))
+    text = await asyncio.to_thread(_transcribe_gemini, processed)
+    return web.json_response({'text': text or ''})
 
 
 async def handle_playback(req):
@@ -267,6 +316,7 @@ async def main():
     app.router.add_get('/', handle_index)
     app.router.add_get('/record', handle_record)
     app.router.add_get('/playback', handle_playback)
+    app.router.add_get('/gemini',   handle_gemini)
 
     runner = web.AppRunner(app)
     await runner.setup()
