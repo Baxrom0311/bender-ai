@@ -1,0 +1,31 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(systemctl --user *)",
+      "Bash(journalctl --user *)",
+      "Bash(ps aux*)",
+      "Bash(ps aux | grep *)",
+      "Bash(aplay -l*)",
+      "Bash(aplay -L*)",
+      "Bash(arecord -l*)",
+      "Bash(arecord -L*)",
+      "Bash(amixer -c *)",
+      "Bash(wpctl status*)",
+      "Bash(wpctl get-volume *)",
+      "Bash(bluetoothctl *)",
+      "Bash(ollama list*)",
+      "Bash(curl -s http://localhost*)",
+      "Bash(curl -s https://api.github.com*)",
+      "Bash(ls /home/baxrom/*)",
+      "Bash(ls /dev/shm*)",
+      "Bash(find /home/baxrom/alisa_ai -type f *)",
+      "Bash(find /home/baxrom/humanoid_robot *)",
+      "Bash(grep -n *)",
+      "Bash(grep -rn *)",
+      "Bash(tail -f *)",
+      "Bash(tail -30 *)",
+      "Bash(pkill -f stt_test_ui*)",
+      "Bash(pkill -f stt_test*)"
+    ]
+  }
+}

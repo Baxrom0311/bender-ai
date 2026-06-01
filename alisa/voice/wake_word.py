@@ -75,6 +75,9 @@ class WakeWordDetector:
         logger.info("wake_detector_init", method=self._method, keyword=self.keyword)
 
     def _detect_best_method(self) -> str:
+        cfg = get_config().get("wake_word", {})
+        if cfg.get("method") == "energy_stt":
+            return "energy_stt"
         if (_PORCUPINE_AVAILABLE and self._porcupine_key
                 and Path(self._porcupine_model).exists()):
             return "porcupine"
@@ -268,8 +271,8 @@ class WakeWordDetector:
         step_bytes = step_samp * 2
         buf = np.zeros(chunk_samples, dtype=np.int16)
 
-        # Startup: buffer to'lguncha kutish (yolg'on triggerdan saqlaydi)
-        warmup_reads = int(chunk_sec / step_sec) + 2
+        # Startup: 4s kutish — arecord boshlanganda shovqin/echo oldinlash
+        warmup_reads = int(chunk_sec / step_sec) + 20  # ~4s extra
         for _ in range(warmup_reads):
             raw = await asyncio.to_thread(proc.stdout.read, step_bytes)
             if raw:
@@ -278,6 +281,9 @@ class WakeWordDetector:
                 buf[-len(new_s):] = new_s
 
         logger.info("local_svm_ready", threshold=threshold)
+        # Ketma-ket frame larda confirm qilish (false positive kamaytirish)
+        consec = 0
+        CONFIRM_FRAMES = 2  # 2 ketma-ket frame >=threshold → trigger
 
         try:
             while self.is_listening:
@@ -290,9 +296,11 @@ class WakeWordDetector:
                 buf = np.roll(buf, -len(new_samples))
                 buf[-len(new_samples):] = new_samples
 
-                # RMS energy tekshiruvi — faqat haqiqiy ovoz bo'lsa SVM ishlasin
+                # USB mic: background ~0.0035, nutq ~0.006
+                # Gate 0.005 → fon shovqin filtrlanadi, nutq o'tadi
                 rms = float(np.sqrt(np.mean(buf.astype(np.float32)**2))) / 32768.0
-                if rms < 0.015:
+                if rms < 0.005:
+                    consec = 0
                     continue
 
                 try:
@@ -301,9 +309,16 @@ class WakeWordDetector:
                         lambda f=feat: model.predict_proba([f])[0][1]
                     )
                 except Exception:
+                    consec = 0
                     continue
 
                 if prob >= threshold:
+                    consec += 1
+                else:
+                    consec = 0
+
+                if consec >= CONFIRM_FRAMES:
+                    consec = 0
                     now = time.time()
                     if now - self._last_trigger > self.cooldown:
                         self._last_trigger = now
@@ -311,7 +326,25 @@ class WakeWordDetector:
                                     keyword=self.keyword,
                                     prob=f"{prob:.3f}",
                                     method="local_svm")
+                        # arecord ni to'xtatamiz — command recording uchun device bo'shatish
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=1)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
                         await callback()
+                        # arecord ni qayta boshlaymiz
+                        proc = subprocess.Popen(
+                            ["arecord", "-D", ALSA_INPUT, "-f", "S16_LE",
+                             "-r", str(sr), "-c", "1", "-q", "-"],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                        )
+                        buf = np.zeros(chunk_samples, dtype=np.int16)
+                        for _ in range(warmup_reads):
+                            raw = await asyncio.to_thread(proc.stdout.read, step_bytes)
+                            if raw:
+                                ns = np.frombuffer(raw, np.int16)
+                                buf = np.roll(buf, -len(ns)); buf[-len(ns):] = ns
 
         except Exception as e:
             logger.error("local_svm_listen_error", error=str(e))
@@ -325,6 +358,35 @@ class WakeWordDetector:
     # ------------------------------------------------------------------ #
     #  3. Energy + STT zahira (Whisper-tiny)                               #
     # ------------------------------------------------------------------ #
+
+    async def _listen_keyboard(self, callback):
+        """Enter tugmasi = wake word (USB mic bilan ishlatish uchun)."""
+        import sys, termios, tty
+
+        logger.info("keyboard_wake_ready", hint="Enter = gapiring")
+        print("\n  ┌─────────────────────────────┐")
+        print("  │  Enter tugmasi = 'Bender'   │")
+        print("  │  Ctrl+C = chiqish           │")
+        print("  └─────────────────────────────┘\n")
+
+        fd = sys.stdin.fileno()
+        old = termios.tcgetattr(fd)
+        try:
+            tty.setraw(fd)
+            while self.is_listening:
+                # Non-blocking read with asyncio
+                char = await asyncio.to_thread(sys.stdin.read, 1)
+                if char in ('\r', '\n', ' '):  # Enter yoki Space
+                    now = time.time()
+                    if now - self._last_trigger > self.cooldown:
+                        self._last_trigger = now
+                        logger.info("wake_word_detected",
+                                    keyword=self.keyword, method="keyboard")
+                        await callback()
+                elif char == '\x03':  # Ctrl+C
+                    break
+        finally:
+            termios.tcsetattr(fd, termios.TCSADRAIN, old)
 
     async def _listen_energy_stt(self, callback):
         """Energy + Whisper-tiny zahira (2s chunk)."""
@@ -377,9 +439,22 @@ class WakeWordDetector:
                 Path(cleaned).unlink(missing_ok=True)
 
                 text = await asyncio.to_thread(transcribe, wav_bytes, True)
-                logger.debug("stt_check", rms=f"{rms:.0f}", transcript=text[:30])
+                logger.info("stt_check", rms=f"{rms:.0f}", transcript=text[:40] if text else "(bo'sh)")
 
-                if any(kw in text.lower() for kw in self.keywords):
+                # Exact yoki fuzzy match (edit distance <= 2)
+                from difflib import SequenceMatcher
+                def _is_wake(txt, keywords):
+                    words = txt.lower().split()
+                    for w in words:
+                        for kw in keywords:
+                            if kw in w or w in kw:
+                                return True
+                            r = SequenceMatcher(None, w, kw).ratio()
+                            if r >= 0.75 and len(w) >= 4:
+                                return True
+                    return False
+
+                if _is_wake(text, self.keywords):
                     last_trigger = time.time()
                     logger.info("wake_word_detected",
                                 keyword=self.keyword, transcript=text,

@@ -20,7 +20,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.pipeline import Pipeline
 from sklearn.model_selection import cross_val_score
 
-ROOT        = Path(__file__).parent
+ROOT        = Path(__file__).parent.parent  # project root
 SAMPLES_DIR = ROOT / "wake_models" / "bender_samples"
 MODEL_OUT   = ROOT / "wake_models" / "bender_local.pkl"
 NOISE_TMP   = "/dev/shm/bg_noise.wav"

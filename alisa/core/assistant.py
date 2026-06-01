@@ -248,7 +248,7 @@ class BenderAssistant:
                             max_sec=max_sec,
                             silence_ms=sil_ms,
                             start_timeout_sec=timeout,
-                            energy_threshold_rms=0.007
+                            energy_threshold_rms=0.003  # USB mic: ~100 raw RMS
                         )
 
                     # Gapirmadi → "Ha?" deysin, yana bir marta kut
@@ -259,7 +259,7 @@ class BenderAssistant:
                             await async_play_audio(str(_ha))
                         audio_data = await async_record_until_silence(
                             max_sec=6.0, silence_ms=1000,
-                            start_timeout_sec=4.0, energy_threshold_rms=0.007
+                            start_timeout_sec=4.0, energy_threshold_rms=0.003
                         )
                         if not audio_data:
                             return

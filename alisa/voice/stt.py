@@ -187,20 +187,34 @@ def transcribe(wav_bytes: bytes, wake_word_mode: bool = False) -> str:
 
     # engine="auto" (default):
     # 1. Avval tez lokal Whisper (~3s)
-    # 2. Agar natija past bo'lsa (< 2 so'z), Gemini bilan yaxshilash
+    # 2. Faqat Whisper bo'sh qaytarsa — Gemini bilan sinab ko'rish
+    # 3. Gemini faqat KO'PROQ so'z olsa ishlatiladi (yomonroq natija override qilmasin)
     if FASTER_WHISPER_AVAILABLE:
         local_result = _transcribe_faster_whisper(wav_bytes)
         local_clean  = post_process_stt(local_result)
         word_count   = len(local_clean.split()) if local_clean else 0
 
-        # Yetarli natija → qaytaramiz (Gemini API ni kutmaymiz)
+        # Yetarli natija (4+ so'z) → Whisper ishonchli, qaytaramiz
         if word_count >= 4:
             return local_clean
 
-        # Natija juda qisqa/bo'sh → Gemini bilan sinab ko'ramiz
+        # Whisper bo'sh → Gemini orqali sinab ko'rish
+        if word_count == 0:
+            gemini_result = _transcribe_gemini(wav_bytes)
+            return post_process_stt(gemini_result) if gemini_result else ""
+
+        # 1-3 so'z: Gemini faqat ANIQ yaxshiroq bo'lsa ishlatiladi
         gemini_result = _transcribe_gemini(wav_bytes)
         if gemini_result:
-            return post_process_stt(gemini_result)
+            gemini_clean = post_process_stt(gemini_result)
+            gemini_words = len(gemini_clean.split()) if gemini_clean else 0
+            # Gemini "nutq yo'q" yoki juda qisqa qaytarsa — Whisperga ishon
+            _skip_phrases = {"audio yozuvda nutq mavjud emas", "nutq aniqlanmadi",
+                             "no speech", "no audio"}
+            if any(p in gemini_clean.lower() for p in _skip_phrases):
+                return local_clean
+            if gemini_words > word_count:
+                return gemini_clean
         return local_clean
 
     return post_process_stt(_transcribe_whisper_cpp(wav_bytes))
@@ -222,16 +236,17 @@ def _transcribe_faster_whisper(wav_bytes: bytes, wake_word_mode: bool = False) -
         model = _get_whisper_model()
 
         if wake_word_mode:
-            # Wake word uchun: VAD o'chirilgan — qisqa so'z ham aniqlansin
+            # Wake word: language=None (auto) — "bender" barcha tilda bir xil
             segments, info = model.transcribe(
                 tmp.name,
-                language=language,
+                language=None,
                 beam_size=1,
                 best_of=1,
                 temperature=0.0,
-                no_speech_threshold=0.95,
+                no_speech_threshold=0.8,
                 vad_filter=False,
             )
+            logger.debug("wake_lang", lang=info.language, prob=f"{info.language_probability:.2f}")
         else:
             segments, info = model.transcribe(
                 tmp.name,
