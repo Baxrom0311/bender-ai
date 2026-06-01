@@ -185,20 +185,44 @@ def transcribe(wav_bytes: bytes, wake_word_mode: bool = False) -> str:
             return post_process_stt(_transcribe_faster_whisper(wav_bytes))
         return post_process_stt(_transcribe_whisper_cpp(wav_bytes))
 
-    # engine="auto": Gemini AVVAL (aniq), Whisper ZAHIRA (offline)
+    # engine="auto": Gemini + Whisper parallel, eng yaxshi natija
     if FASTER_WHISPER_AVAILABLE:
-        # 1. Gemini STT (eng aniq, internet kerak)
-        gemini_result = _transcribe_gemini(wav_bytes)
-        if gemini_result:
-            gemini_clean = post_process_stt(gemini_result)
-            _skip = {"audio yozuvda nutq mavjud emas", "nutq aniqlanmadi",
-                     "no speech detected", "audio does not contain speech"}
-            if not any(p in gemini_clean.lower() for p in _skip):
-                return gemini_clean
+        import concurrent.futures
 
-        # 2. Whisper (offline zahira)
-        local_result = _transcribe_faster_whisper(wav_bytes)
-        return post_process_stt(local_result)
+        _skip = {"audio yozuvda nutq mavjud emas", "nutq aniqlanmadi",
+                 "no speech detected", "audio does not contain speech"}
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            gfut = pool.submit(_transcribe_gemini, wav_bytes)
+            wfut = pool.submit(_transcribe_faster_whisper, wav_bytes)
+
+            gemini_raw  = gfut.result(timeout=6)
+            whisper_raw = wfut.result(timeout=15)
+
+        gemini_clean  = post_process_stt(gemini_raw)  if gemini_raw  else ""
+        whisper_clean = post_process_stt(whisper_raw) if whisper_raw else ""
+
+        # "nutq yo'q" xabarlarini o'chirib tashlash
+        if any(p in gemini_clean.lower() for p in _skip):
+            gemini_clean = ""
+
+        g_words = len(gemini_clean.split()) if gemini_clean else 0
+        w_words = len(whisper_clean.split()) if whisper_clean else 0
+
+        # Har ikkalasi ham 0 → bo'sh
+        if not g_words and not w_words:
+            return ""
+
+        # Ko'proq so'z qaytarganini tanlaymiz
+        # (1 so'z Gemini vs 3 so'z Whisper → Whisper yaxshiroq)
+        if g_words >= w_words and g_words > 0:
+            logger.info("stt_winner", winner="gemini", g=g_words, w=w_words,
+                        text=gemini_clean[:40])
+            return gemini_clean
+        else:
+            logger.info("stt_winner", winner="whisper", g=g_words, w=w_words,
+                        text=whisper_clean[:40])
+            return whisper_clean
 
     return post_process_stt(_transcribe_whisper_cpp(wav_bytes))
 
@@ -234,13 +258,14 @@ def _transcribe_faster_whisper(wav_bytes: bytes, wake_word_mode: bool = False) -
             segments, info = model.transcribe(
                 tmp.name,
                 language=language,
-                beam_size=cfg.get("beam_size", 5),
-                best_of=cfg.get("best_of", 5),
-                temperature=[0.0, 0.2, 0.4],   # fallback — past signalda ham ishlaydi
+                beam_size=cfg.get("beam_size", 1),
+                best_of=cfg.get("best_of", 1),
+                temperature=0.0,
                 initial_prompt=cfg.get("initial_prompt", None) or get_initial_prompt_for_uzbek(),
-                vad_filter=False,               # past signal uchun VAD o'chirildi
-                condition_on_previous_text=False,  # hallusinatsiya oldini olish
-                no_speech_threshold=0.8,        # ko'proq "nutq" deb qabul qilsin
+                vad_filter=False,
+                condition_on_previous_text=False,
+                no_speech_threshold=cfg.get("no_speech_threshold", 0.7),
+                max_initial_timestamp=10.0,     # cheksiz hallusinatsiyani to'xtatish
             )
 
         raw_segs = [seg.text.strip() for seg in segments if seg.text.strip()]
