@@ -236,19 +236,22 @@ class BenderAssistant:
                         signal = root / "beep16k.wav"
                     if signal.exists():
                         await async_play_audio(str(signal))
-                    await asyncio.sleep(0.05)
+                    # WebRTC AGC stabilizatsiyasini kutish (0.6s)
+                    await asyncio.sleep(0.6)
 
-                    # 2. Tinglash — config dan parametrlar
+                    # 2. Tinglash — WebRTC stabilizatsiyadan keyin threshold yuqori
+                    # Background adapted: ~200-300 RMS, Speech: ~1200+
+                    # 0.015 = 491 raw → bg filtrlanadi, nutq o'tadi
                     max_sec  = a_cfg.get("listen_max_sec", 15.0)
                     sil_ms   = int(a_cfg.get("listen_silence_ms", 1200))
-                    timeout  = a_cfg.get("listen_start_timeout", 4.0)
+                    timeout  = a_cfg.get("listen_start_timeout", 8.0)
                     logger.info("listening", max_sec=max_sec, silence_ms=sil_ms)
                     async with AsyncProfiledOperation(self.profiler, "audio_recording"):
                         audio_data = await async_record_until_silence(
                             max_sec=max_sec,
                             silence_ms=sil_ms,
                             start_timeout_sec=timeout,
-                            energy_threshold_rms=0.007
+                            energy_threshold_rms=0.006
                         )
 
                     # Gapirmadi → "Ha?" deysin, yana bir marta kut
@@ -259,7 +262,7 @@ class BenderAssistant:
                             await async_play_audio(str(_ha))
                         audio_data = await async_record_until_silence(
                             max_sec=6.0, silence_ms=1000,
-                            start_timeout_sec=4.0, energy_threshold_rms=0.007
+                            start_timeout_sec=6.0, energy_threshold_rms=0.006
                         )
                         if not audio_data:
                             return

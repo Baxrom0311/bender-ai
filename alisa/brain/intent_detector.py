@@ -11,6 +11,11 @@ import re
 import subprocess
 from datetime import datetime
 from typing import Optional, Tuple
+try:
+    from zoneinfo import ZoneInfo
+    _TZ = ZoneInfo("Asia/Tashkent")
+except Exception:
+    _TZ = None
 
 import structlog
 
@@ -41,6 +46,9 @@ def _change_volume(delta: int) -> int:
 INTENT_PATTERNS = {
     "time": [
         r"soat\s*nech(a|i)", r"hozir\s*soat", r"vaqt",
+        # Whisper mangled variants
+        r"saat\s*nech", r"soat\s*nech", r"sot\s*nech",
+        r"necha\s*soat", r"nechida\b", r"nech[ia]\s*bol",
         r"который\s*час", r"сколько\s*времени", r"время",
         r"what\s*time", r"current\s*time",
     ],
@@ -114,7 +122,8 @@ def _handle_intent(intent: str, lang: str = "uz") -> Optional[str]:
     now = datetime.now()
 
     if intent == "time":
-        hour, minute = now.hour, now.minute
+        _now = datetime.now(_TZ) if _TZ else datetime.now()
+        hour, minute = _now.hour, _now.minute
         if lang == "ru":
             return f"Сейчас {hour}:{minute:02d}"
         if lang == "en":
