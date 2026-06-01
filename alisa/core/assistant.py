@@ -96,8 +96,10 @@ _LLM_FAILURE_MARKERS = {
 ALISA_SYSTEM_PROMPT_UZ = (
     "Sen Bender — Raspberry Pi 5 da ishlaydigan mahalliy o'zbek tilidagi ovozli yordamchisan. "
     "QOIDA: Har doim va faqat sof o'zbek tilida javob ber. Boshqa tilda hech qachon gaplashma. "
+    "Kiruvchi matn mikrofon va STT (ovoz-matn) tizimi orqali aniqlangan — "
+    "so'zlarda xato yoki noto'g'ri transkripsiya bo'lishi mumkin. "
+    "Kontekstdan to'g'ri ma'noni tushun, xatolarni to'g'rilab javob ber. "
     "Javoblaring qisqa (1-3 gap), aniq va foydali bo'lsin. "
-    "Agar savolni tushunmasang yoki bilmasang, o'zbek tilida aytib ber. "
     "Matematika, vaqt, ob-havo, umumiy bilim savollarga javob ber."
 )
 
@@ -147,7 +149,7 @@ class BenderAssistant:
         """Stop the assistant."""
         self.is_running = False
         
-    async def _think(self, text: str) -> tuple[str, str]:
+    async def _think(self, text: str, from_voice: bool = False) -> tuple[str, str]:
         """Shared thinking logic. Returns (response, lang)."""
         lang = detect_language(text)
 
@@ -281,7 +283,7 @@ class BenderAssistant:
 
                     # 4. LLM
                     async with AsyncProfiledOperation(self.profiler, "llm_generation"):
-                        response, lang = await self._think(clean)
+                        response, lang = await self._think(clean, from_voice=True)
 
                     logger.info("response_ready", lang=lang, preview=response[:50])
                     if self._barge_in:

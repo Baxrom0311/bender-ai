@@ -43,16 +43,11 @@ def validate_system() -> Tuple[bool, List[str]]:
     except Exception as e:
         issues.append(f"Cannot create TTS output directory {tts_output}: {e}")
 
-    # --- Audio devices ---
+    # --- Audio devices (arecord/aplay based — sounddevice not used) ---
     try:
-        import sounddevice as sd
-        devices = sd.query_devices()
-        input_dev = config.get("audio", {}).get("input_device", None)
-        output_dev = config.get("audio", {}).get("output_device", None)
-        if input_dev is not None and int(input_dev) >= len(devices):
-            issues.append(f"Audio input_device {input_dev} out of range (total devices: {len(devices)})")
-        if output_dev is not None and int(output_dev) >= len(devices):
-            issues.append(f"Audio output_device {output_dev} out of range (total devices: {len(devices)})")
+        result = subprocess.run(["arecord", "-l"], capture_output=True, text=True)
+        if result.returncode != 0:
+            warnings.append("arecord not found — sudo apt install alsa-utils")
     except Exception as e:
         warnings.append(f"Audio device check failed: {e}")
 

@@ -125,9 +125,17 @@ class LLMManager:
                 if provider_name == "ollama" and self.last_successful_provider != "ollama":
                     logger.info("offline_mode_activated")
 
+                # Ollama (kichik lokal model) uchun qisqa system prompt
+                effective_system = system_prompt
+                if provider_name == "ollama" and system_prompt:
+                    effective_system = (
+                        "O'zbek tilida qisqa javob ber (1-2 gap). "
+                        "Savol xato so'zlar bo'lishi mumkin — kontekstdan to'g'ri ma'noni tushun."
+                    )
+
                 # Try to generate with timeout
                 response = await asyncio.wait_for(
-                    provider.generate(prompt, system_prompt),
+                    provider.generate(prompt, effective_system),
                     timeout=current_timeout
                 )
                 
