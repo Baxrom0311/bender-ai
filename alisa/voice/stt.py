@@ -185,37 +185,20 @@ def transcribe(wav_bytes: bytes, wake_word_mode: bool = False) -> str:
             return post_process_stt(_transcribe_faster_whisper(wav_bytes))
         return post_process_stt(_transcribe_whisper_cpp(wav_bytes))
 
-    # engine="auto" (default):
-    # 1. Avval tez lokal Whisper (~3s)
-    # 2. Faqat Whisper bo'sh qaytarsa — Gemini bilan sinab ko'rish
-    # 3. Gemini faqat KO'PROQ so'z olsa ishlatiladi (yomonroq natija override qilmasin)
+    # engine="auto": Gemini AVVAL (aniq), Whisper ZAHIRA (offline)
     if FASTER_WHISPER_AVAILABLE:
-        local_result = _transcribe_faster_whisper(wav_bytes)
-        local_clean  = post_process_stt(local_result)
-        word_count   = len(local_clean.split()) if local_clean else 0
-
-        # Yetarli natija (4+ so'z) → Whisper ishonchli, qaytaramiz
-        if word_count >= 4:
-            return local_clean
-
-        # Whisper bo'sh → Gemini orqali sinab ko'rish
-        if word_count == 0:
-            gemini_result = _transcribe_gemini(wav_bytes)
-            return post_process_stt(gemini_result) if gemini_result else ""
-
-        # 1-3 so'z: Gemini faqat ANIQ yaxshiroq bo'lsa ishlatiladi
+        # 1. Gemini STT (eng aniq, internet kerak)
         gemini_result = _transcribe_gemini(wav_bytes)
         if gemini_result:
             gemini_clean = post_process_stt(gemini_result)
-            gemini_words = len(gemini_clean.split()) if gemini_clean else 0
-            # Gemini "nutq yo'q" yoki juda qisqa qaytarsa — Whisperga ishon
-            _skip_phrases = {"audio yozuvda nutq mavjud emas", "nutq aniqlanmadi",
-                             "no speech", "no audio"}
-            if any(p in gemini_clean.lower() for p in _skip_phrases):
-                return local_clean
-            if gemini_words > word_count:
+            _skip = {"audio yozuvda nutq mavjud emas", "nutq aniqlanmadi",
+                     "no speech detected", "audio does not contain speech"}
+            if not any(p in gemini_clean.lower() for p in _skip):
                 return gemini_clean
-        return local_clean
+
+        # 2. Whisper (offline zahira)
+        local_result = _transcribe_faster_whisper(wav_bytes)
+        return post_process_stt(local_result)
 
     return post_process_stt(_transcribe_whisper_cpp(wav_bytes))
 
@@ -269,6 +252,12 @@ def _transcribe_faster_whisper(wav_bytes: bytes, wake_word_mode: bool = False) -
                 seen.add(key)
                 unique.append(s)
         text = " ".join(unique).strip()
+        # Whisper ichida takrorlanuvchi so'z guruhlari (hallusinatsiya)
+        # "saat nechida? saat nechida?" → "saat nechida?"
+        words = text.split()
+        half = len(words) // 2
+        if half > 1 and words[:half] == words[half:]:
+            text = " ".join(words[:half])
         logger.info("stt_done", text_len=len(text), language=info.language,
                    probability=f"{info.language_probability:.2f}", method="faster_whisper")
         return text
