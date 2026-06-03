@@ -512,89 +512,72 @@ def is_stop_music(text: str) -> bool:
     return bool(_MUSIC_STOP_RE.search(text))
 
 
+_MUSIC_YTDLP: subprocess.Popen | None = None   # yangi: yt-dlp jarayoni
+
+
 def stop_music():
-    global _MUSIC_FF, _MUSIC_APLAY
-    for proc in (_MUSIC_APLAY, _MUSIC_FF):
+    global _MUSIC_YTDLP, _MUSIC_FF, _MUSIC_APLAY
+    for proc in (_MUSIC_APLAY, _MUSIC_FF, _MUSIC_YTDLP):
         if proc and proc.poll() is None:
             proc.terminate()
             try:
                 proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 proc.kill()
-    _MUSIC_FF = _MUSIC_APLAY = None
-
-
-async def _get_youtube_url(query: str) -> str:
-    """yt-dlp orqali YouTube dan birinchi natija audio URL ini olish."""
-    try:
-        r = await asyncio.to_thread(
-            subprocess.run,
-            [_YTDLP, "--default-search", "ytsearch",
-             "--format", "bestaudio/best",
-             "--get-url", "--no-playlist",
-             "--quiet", "--no-warnings",
-             f"ytsearch1:{query}"],
-            capture_output=True, text=True, timeout=20,
-        )
-        url = r.stdout.strip().splitlines()[0] if r.stdout.strip() else ""
-        return url
-    except Exception as e:
-        logger.error("ytdlp_error", error=str(e))
-        return ""
-
-
-async def _get_video_title(query: str) -> str:
-    """Qo'shiq nomini olish (foydalanuvchiga aytish uchun)."""
-    try:
-        r = await asyncio.to_thread(
-            subprocess.run,
-            [_YTDLP, "--default-search", "ytsearch",
-             "--get-title", "--no-playlist",
-             "--quiet", "--no-warnings",
-             f"ytsearch1:{query}"],
-            capture_output=True, text=True, timeout=15,
-        )
-        return r.stdout.strip().splitlines()[0][:60] if r.stdout.strip() else ""
-    except Exception:
-        return ""
+    _MUSIC_YTDLP = _MUSIC_FF = _MUSIC_APLAY = None
 
 
 async def play_youtube(query: str):
-    """YouTube dan qo'shiq qidirish va ijro etish."""
-    global _MUSIC_FF, _MUSIC_APLAY
+    """YouTube dan qo'shiq: yt-dlp → ffmpeg → aplay (to'g'ridan pipe).
 
-    stop_music()   # oldingi musiqa to'xtatilsin
+    Avvalgi yondashuv: --get-url → URL → ffmpeg
+      Muammo: YouTube URL tokeni tez eskiradi → musiqa o'rtada to'xtaydi.
+
+    Yangi yondashuv: yt-dlp stdout → ffmpeg stdin → aplay stdin
+      yt-dlp o'zi YouTube bilan muloqot qiladi, URL eskirish muammosi yo'q.
+    """
+    global _MUSIC_YTDLP, _MUSIC_FF, _MUSIC_APLAY
+    stop_music()
 
     lang = _detect_lang(query)
     _msg = {"uz": f"Qidirmoqdaman: {query}", "ru": f"Ищу: {query}", "en": f"Searching: {query}"}
     await _play_beep_async()
     await tts_stream_full(_msg.get(lang, _msg["uz"]), lang)
 
-    url = await _get_youtube_url(query)
-    if not url:
-        _err = {"uz": "Topilmadi. Qayta urinib ko'ring.", "ru": "Не найдено.", "en": "Not found."}
-        await tts_stream_full(_err.get(lang, _err["uz"]), lang)
-        return
-
-    title = await _get_video_title(query)
-    if title:
-        _playing = {"uz": f"Ijro etilmoqda: {title}", "ru": f"Воспроизводится: {title}", "en": f"Playing: {title}"}
-        await tts_stream_full(_playing.get(lang, _playing["uz"]), lang)
-
-    # ffmpeg → raw PCM → aplay (background, to'xtatilgunicha ijro etadi)
-    _MUSIC_FF = subprocess.Popen(
-        ["ffmpeg", "-loglevel", "quiet", "-i", url,
-         "-f", "s16le", "-ar", str(_SAMPLE_RATE), "-ac", "1", "-"],
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    # 1. yt-dlp: audio ma'lumotini stdout ga yozadi (URL emas, to'g'ridan data)
+    _MUSIC_YTDLP = subprocess.Popen(
+        [_YTDLP,
+         "--quiet", "--no-warnings", "--no-playlist", "--no-part",
+         "-f", "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio/best",
+         "-o", "-",                  # stdout ga yoz
+         f"ytsearch1:{query}"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
     )
+
+    # 2. ffmpeg: har qanday audio formatni PCM ga o'giradi
+    _MUSIC_FF = subprocess.Popen(
+        ["ffmpeg", "-loglevel", "quiet",
+         "-i", "pipe:0",
+         "-f", "s16le", "-ar", str(_SAMPLE_RATE), "-ac", "1",
+         "pipe:1"],
+        stdin=_MUSIC_YTDLP.stdout,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    _MUSIC_YTDLP.stdout.close()   # ffmpeg owns the read end
+
+    # 3. aplay: PCM → speaker (background)
     _MUSIC_APLAY = subprocess.Popen(
         ["aplay", "-D", _ALSA_OUTPUT, "-f", "S16_LE",
          "-r", str(_SAMPLE_RATE), "-c", "1", "-"],
         stdin=_MUSIC_FF.stdout,
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
     )
     _MUSIC_FF.stdout.close()
-    logger.info("music_started", query=query, title=title[:40] if title else "")
+
+    logger.info("music_pipeline_started", query=query)
 
 
 async def _extract_query(text: str) -> str:
