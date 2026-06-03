@@ -448,12 +448,23 @@ _MUSIC_FF:    subprocess.Popen | None = None   # ffmpeg jarayoni
 _MUSIC_APLAY: subprocess.Popen | None = None   # aplay jarayoni
 
 _MUSIC_PLAY_RE = re.compile(
-    r"\b(qo['']shiq|kuy|musiqa|song|music|yutub|youtube|yt)\b"
-    r"|\b(qo['']yib\s*ber|qo['']y|ijro\s*et|play|boshlat|chalish)\b",
+    # O'zbek
+    r"\b(qo['']shiq|kuy|musiqa|yutub|youtube|yt)\b"
+    r"|\b(qo['']yib\s*ber|qo['']y|ijro\s*et|boshlat|chalish)\b"
+    # Rus
+    r"|\b(поставь|включи|запусти|воспроизведи|сыграй|поиграй)\b"
+    r"|\b(музык|песн|трек|клип)\b"
+    # Ingliz
+    r"|\b(play|song|music|youtube|yt)\b",
     re.I,
 )
 _MUSIC_STOP_RE = re.compile(
-    r"^\s*(to['']xtat|stop|bas|yetadi|jim\s*bo['']l|pause|pauza|keyingisi|next)\b",
+    # O'zbek
+    r"^\s*(to['']xtat|bas|yetadi|jim\s*bo['']l|pauza)\b"
+    # Rus
+    r"|^\s*(останови|стоп|выключи|хватит|следующий)\b"
+    # Ingliz
+    r"|^\s*(stop|pause|next|skip)\b",
     re.I,
 )
 
@@ -557,12 +568,16 @@ async def _extract_query(text: str) -> str:
     async for chunk in llm_stream(
         text,
         system=(
-            "Extract only the song title or artist name from the request. "
-            "Return ONLY the name (1-5 words), nothing else. No punctuation."
+            "Extract the artist or song name from this music request. "
+            "Return ONLY the name (1-6 words). Examples: "
+            "Miyagi qoshigini qoyib ber → Miyagi; "
+            "Postavy muzyku Mona i Ardan → Mona Ardan; "
+            "play Adele Hello → Adele Hello. No extra text."
         ),
     ):
         full += chunk
     return full.strip().strip("\"'.,")
+
 
 
 # ── LLM + TTS pipeline ────────────────────────────────────────────────────────
@@ -610,14 +625,25 @@ def _drain_stdin():
         pass
 
 
-async def _wait_start() -> bool:
-    """Enter = boshlash, 'q' = chiqish. True qaytarsa boshlash, False = chiqish."""
+_CMD_QUIT  = {"q", "quit", "chiq", "exit"}
+_CMD_STOP  = {"s", "stop", "to'xtat", "toxtat"}   # musiqa to'xtatish shortcut
+
+
+async def _wait_start() -> str:
+    """Enter → 'go' | s → 'stop' | q → 'quit'."""
     _drain_stdin()
     try:
-        line = await asyncio.to_thread(input, "\n  [Enter = boshlash | q = chiqish] > ")
+        line = await asyncio.to_thread(
+            input, "\n  [Enter = gapirish | s = musiqa to'xtat | q = chiqish] > "
+        )
     except (EOFError, KeyboardInterrupt):
-        return False
-    return line.strip().lower() not in ("q", "quit", "chiq", "exit")
+        return "quit"
+    cmd = line.strip().lower()
+    if cmd in _CMD_QUIT:
+        return "quit"
+    if cmd in _CMD_STOP:
+        return "stop"
+    return "go"
 
 
 # ── Ding beep ─────────────────────────────────────────────────────────────────
@@ -649,17 +675,25 @@ async def main():
     print(f"  Mic          : {_ALSA_INPUT}")
     print(f"  Speaker      : {_ALSA_OUTPUT}")
 
-    print("\n  ╔══════════════════════════════════╗")
-    print("  ║  Enter → yozishni boshlash       ║")
-    print("  ║  Enter → to'xtatish va yuborish  ║")
-    print("  ║  q + Enter → chiqish             ║")
-    print("  ╚══════════════════════════════════╝")
+    print("\n  ╔════════════════════════════════════════╗")
+    print("  ║  Enter       → gapirish               ║")
+    print("  ║  Enter (stop)→ to'xtatish va yuborish ║")
+    print("  ║  s + Enter   → musiqa to'xtatish      ║")
+    print("  ║  q + Enter   → chiqish                ║")
+    print("  ╚════════════════════════════════════════╝")
 
     while True:
-        go = await _wait_start()
-        if not go:
+        action = await _wait_start()
+
+        if action == "quit":
+            stop_music()
             print("Chiqilmoqda...")
             break
+
+        if action == "stop":
+            stop_music()
+            print("  🎵 Musiqa to'xtatildi.\n")
+            continue
 
         # Yozish boshlanadi
         print("  ● Yozilmoqda...", flush=True)
