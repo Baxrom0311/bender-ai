@@ -88,7 +88,7 @@ def _wifi_bars() -> int:
         return -1
 
 
-def _wrap(text: str, max_chars: int = 21) -> list[str]:
+def _wrap(text: str, max_chars: int = 12) -> list[str]:
     """Matnni max_chars belgi kengligi bilan qatorlarga bo'lish."""
     words = text.split()
     lines, cur = [], ""
@@ -132,10 +132,10 @@ class OLEDDisplay:
             return
 
         try:
-            serial      = i2c_serial(port=i2c_port, address=address)
+            serial       = i2c_serial(port=i2c_port, address=address)
             self._device = ssd1306(serial, width=W, height=H)
-            self._font9  = _load_font(9)
-            self._font11 = _load_font(11)
+            self._font9  = _load_font(18)   # 2x: 9→18
+            self._font11 = _load_font(20)   # 2x: 11→22 (20 sig'adi)
             self._ok     = True
         except Exception as e:
             print(f"[display] OLED ulanmadi: {e}")
@@ -176,47 +176,53 @@ class OLEDDisplay:
         state = self._state
         stt   = self._stt
 
-        # ── Yuqori qator: sarlavha + holat + WiFi ────────────────────────────
-        title = f"Bender  {_STATE_ICON.get(state, '')}"
-        draw.text((0, 0), title, font=self._font11, fill=1)
+        # ── Yuqori qator (22px balandlik): sarlavha + WiFi ───────────────────
+        HEADER_H = 22
 
-        # Nokia WiFi bars (o'ng tomonda, yuqorida)
-        bx = W - 22
-        by = 1
+        title = f"Bender {_STATE_ICON.get(state, '')}"
+        draw.text((0, 1), title, font=self._font11, fill=1)
+
+        # Nokia WiFi bars — kattaroq (o'ng yuqori burchak)
+        bx = W - 26
+        by = 2
+        bar_h = HEADER_H - 4   # 18px maksimal balandlik
         if bars < 0:
-            # X — ulanmagan
-            draw.line([(bx,    by),    (bx+10, by+10)], fill=1, width=1)
-            draw.line([(bx+10, by),    (bx,    by+10)], fill=1, width=1)
+            # X — ulanmagan (qalin)
+            draw.line([(bx,    by),        (bx+14, by+14)], fill=1, width=2)
+            draw.line([(bx+14, by),        (bx,    by+14)], fill=1, width=2)
         else:
-            # 4 ta tayoqcha
-            heights = [3, 5, 8, 11]
+            # Nokia bars: 4 ta tayoqcha, har biri kengroq
+            heights = [4, 8, 13, bar_h]
             for i in range(4):
-                x  = bx + i * 5
+                x  = bx + i * 6
                 h  = heights[i]
-                y0 = by + 11 - h
-                y1 = by + 11
+                y0 = by + bar_h - h
+                y1 = by + bar_h
                 if i < bars:
-                    draw.rectangle([x, y0, x + 3, y1], fill=1)
+                    draw.rectangle([x, y0, x + 4, y1], fill=1)
                 else:
-                    draw.rectangle([x, y0, x + 3, y1], outline=1)
+                    draw.rectangle([x, y0, x + 4, y1], outline=1)
 
         # Ajratuvchi chiziq
-        draw.line([(0, 14), (W, 14)], fill=1)
+        draw.line([(0, HEADER_H), (W, HEADER_H)], fill=1)
 
-        # ── Quyi qism: STT matni ─────────────────────────────────────────────
+        # ── Quyi qism: STT matni (18px font, 2 qator sig'adi) ────────────────
+        STT_Y   = HEADER_H + 2
+        LINE_H  = 20          # 18px font + 2px interval
+
         if not stt:
             placeholder = {
                 "idle":      "Tayyor...",
-                "listening": "Tinglayapman...",
-                "thinking":  "O'ylayapman...",
-                "playing":   "♪ Musiqa...",
+                "listening": "Tinglayapman",
+                "thinking":  "O'ylayapman",
+                "playing":   "Musiqa...",
                 "error":     "Xato!",
             }.get(state, "...")
-            draw.text((0, 18), placeholder, font=self._font9, fill=1)
+            draw.text((0, STT_Y), placeholder, font=self._font9, fill=1)
         else:
-            lines = _wrap(stt, 21)[:3]   # max 3 qator
+            lines = _wrap(stt)[:2]   # 18px font: 2 qator sig'adi
             for idx, line in enumerate(lines):
-                draw.text((0, 18 + idx * 15), line, font=self._font9, fill=1)
+                draw.text((0, STT_Y + idx * LINE_H), line, font=self._font9, fill=1)
 
         self._device.display(img)
 
