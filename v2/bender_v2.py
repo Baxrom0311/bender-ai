@@ -39,6 +39,41 @@ import yaml
 ROOT    = Path(__file__).parent.parent
 _YTDLP  = str(ROOT / ".venv" / "bin" / "yt-dlp")
 
+# ── Logging: terminal + fayl ──────────────────────────────────────────────────
+
+import logging
+
+_LOG_DIR  = ROOT / "logs"
+_LOG_DIR.mkdir(exist_ok=True)
+_LOG_FILE = _LOG_DIR / "bender_v2.log"
+
+_root_log = logging.getLogger()
+_root_log.setLevel(logging.INFO)
+
+# Console handler (rangli, structlog default)
+_sh = logging.StreamHandler(sys.stderr)
+_sh.setFormatter(logging.Formatter("%(message)s"))
+_root_log.addHandler(_sh)
+
+# Fayl handler — append rejim, UTF-8
+_fh = logging.FileHandler(_LOG_FILE, mode="a", encoding="utf-8")
+_fh.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+_root_log.addHandler(_fh)
+
+# structlog → Python logging orqali
+structlog.configure(
+    processors=[
+        structlog.stdlib.add_log_level,
+        structlog.stdlib.add_logger_name,
+        structlog.processors.TimeStamper(fmt="%H:%M:%S"),
+        structlog.dev.ConsoleRenderer(),
+    ],
+    wrapper_class=structlog.stdlib.BoundLogger,
+    context_class=dict,
+    logger_factory=structlog.stdlib.LoggerFactory(),
+    cache_logger_on_first_use=True,
+)
+
 # ── Config ────────────────────────────────────────────────────────────────────
 
 def _load_config() -> dict:
@@ -674,6 +709,7 @@ async def main():
     print(f"  TTS ovoz     : {_TTS_VOICES['uz'][0]}")
     print(f"  Mic          : {_ALSA_INPUT}")
     print(f"  Speaker      : {_ALSA_OUTPUT}")
+    print(f"  Log fayl     : {_LOG_FILE}")
 
     print("\n  ╔════════════════════════════════════════╗")
     print("  ║  Enter       → gapirish               ║")
