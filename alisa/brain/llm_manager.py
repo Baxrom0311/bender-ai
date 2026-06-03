@@ -183,6 +183,27 @@ class LLMManager:
         logger.error("all_providers_failed", provider_count=len(ordered_providers))
         return "Internet yo'q. Keyinroq urinib ko'ring."
     
+    async def stream_generate(self, prompt: str, system_prompt=None):
+        """Stream response chunks from the best available provider.
+
+        Falls back to yielding the full generate() result if streaming
+        is not supported by the active provider.
+        """
+        ordered = self._reorder_providers()
+        for provider in ordered:
+            if not hasattr(provider, "stream_generate"):
+                continue
+            try:
+                async for chunk in provider.stream_generate(prompt, system_prompt):
+                    yield chunk
+                return
+            except Exception as e:
+                logger.warning("stream_provider_failed", name=provider.name, error=str(e))
+        # Fallback: non-streaming
+        result = await self.generate(prompt, system_prompt)
+        if result:
+            yield result
+
     async def warmup(self) -> None:
         """Pre-load models by sending a minimal request (reduces cold start latency)."""
         if not self.providers:

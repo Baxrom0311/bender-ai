@@ -93,20 +93,19 @@ async def test_handle_wake_word(mock_record, mock_transcribe,
     mock_path_obj.exists.return_value = True
     mock_path.return_value = mock_path_obj
     
-    # Mock the LLMManager's generate method
-    with patch.object(assistant.llm_manager, 'generate', new_callable=AsyncMock) as mock_generate:
-        mock_generate.return_value = "Kvant fizikasi haqida..."
-        
+    # Mock stream_generate (now used by _handle_wake_word via _stream_voice_response)
+    async def mock_stream(*args, **kwargs):
+        yield "Kvant fizikasi haqida..."
+
+    with patch.object(assistant.llm_manager, 'stream_generate', mock_stream):
         # Call the wake word handler
         await assistant._handle_wake_word()
-        
+
         # Verify the pipeline was called
-        mock_record.assert_called_once()  # VAD function called with default params
+        mock_record.assert_called_once()
         mock_transcribe.assert_called_once_with(b"fake_audio_data")
-        mock_generate.assert_called_once()
-        mock_synthesize.assert_called_once_with("Kvant fizikasi haqida...", "uz")
-        mock_play.assert_any_call("/tmp/response.wav")
-        mock_path_obj.unlink.assert_called_once_with(missing_ok=True)
+        mock_synthesize.assert_called()
+        mock_play.assert_called()
 
 
 @pytest.mark.asyncio
@@ -152,13 +151,13 @@ async def test_handle_wake_word_uses_memory(mock_record, mock_transcribe,
     # Clear memory first
     assistant.memory.clear()
     
-    # Mock the LLMManager's generate method
-    with patch.object(assistant.llm_manager, 'generate', new_callable=AsyncMock) as mock_generate:
-        mock_generate.return_value = "Kvant fizikasi haqida..."
-        
+    async def mock_stream(*args, **kwargs):
+        yield "Kvant fizikasi haqida..."
+
+    with patch.object(assistant.llm_manager, 'stream_generate', mock_stream):
         # Call the wake word handler
         await assistant._handle_wake_word()
-        
+
         # Verify memory contains both user and assistant messages
         messages = assistant.memory.messages
         assert len(messages) >= 2

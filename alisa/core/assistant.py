@@ -1,6 +1,7 @@
 """Main Bender AI Assistant loop."""
 
 import asyncio
+import re
 from pathlib import Path
 
 import structlog
@@ -235,6 +236,112 @@ class BenderAssistant:
         self.memory.add_message("assistant", response)
         return response, lang
 
+    async def _stream_voice_response(self, text: str) -> tuple[str, str]:
+        """Stream LLM response, synthesize and play sentence by sentence.
+
+        Returns (full_response, lang) after playback completes.
+        Cuts perceived latency by starting TTS on the first sentence
+        while the rest of the response is still being generated.
+        """
+        lang = detect_language(text)
+
+        # Fast-path: intent / HA / online (non-LLM) — no streaming needed
+        from alisa.brain.intent_detector import detect_intent
+        intent_result = detect_intent(text, lang=lang)
+        if intent_result:
+            _, response = intent_result
+            self.memory.add_message("user", text)
+            self.memory.add_message("assistant", response)
+            audio_path = await asyncio.to_thread(synthesize, response, lang)
+            if audio_path and Path(audio_path).exists():
+                await async_play_audio(audio_path)
+                Path(audio_path).unlink(missing_ok=True)
+            return response, lang
+
+        try:
+            from alisa.services.home_assistant import handle_ha_command
+            ha_response = await handle_ha_command(text)
+            if ha_response:
+                self.memory.add_message("user", text)
+                self.memory.add_message("assistant", ha_response)
+                audio_path = await asyncio.to_thread(synthesize, ha_response, lang)
+                if audio_path and Path(audio_path).exists():
+                    await async_play_audio(audio_path)
+                    Path(audio_path).unlink(missing_ok=True)
+                return ha_response, lang
+        except Exception:
+            pass
+
+        system_prompt = get_system_prompt(lang)
+
+        if await async_is_online():
+            special = await async_handle_special_queries(text)
+            if special:
+                self.memory.add_message("user", text)
+                self.memory.add_message("assistant", special)
+                audio_path = await asyncio.to_thread(synthesize, special, lang)
+                if audio_path and Path(audio_path).exists():
+                    await async_play_audio(audio_path)
+                    Path(audio_path).unlink(missing_ok=True)
+                return special, lang
+
+        self.memory.add_message("user", text)
+        context = self.memory.get_context()
+        prompt = f"{context}\nFoydalanuvchi: {text}" if context else text
+
+        # Stream LLM → sentence-by-sentence TTS pipeline
+        buf = ""
+        full_response = ""
+        _sent_re = re.compile(r'(?<=[.!?])\s+')
+
+        async def _play_sentence(sentence: str):
+            if self._barge_in:
+                return
+            audio_path = await asyncio.to_thread(synthesize, sentence, lang)
+            if audio_path and Path(audio_path).exists() and not self._barge_in:
+                await async_play_audio(audio_path)
+                Path(audio_path).unlink(missing_ok=True)
+
+        play_task: asyncio.Task | None = None
+
+        async for chunk in self.llm_manager.stream_generate(prompt, system_prompt):
+            if self._barge_in:
+                break
+            buf += chunk
+            full_response += chunk
+
+            # Split on sentence boundaries; keep last (possibly incomplete) piece
+            parts = _sent_re.split(buf)
+            if len(parts) > 1:
+                for sentence in parts[:-1]:
+                    sentence = sentence.strip()
+                    if sentence and len(sentence.split()) >= 2:
+                        if play_task:
+                            await play_task
+                        play_task = asyncio.create_task(_play_sentence(sentence))
+                buf = parts[-1]
+
+        # Play any remaining text
+        if buf.strip() and not self._barge_in:
+            sentence = buf.strip()
+            if play_task:
+                await play_task
+            play_task = asyncio.create_task(_play_sentence(sentence))
+
+        if play_task:
+            await play_task
+
+        # Clean response
+        full_response = re.sub(
+            r"^(Bender|Alisa|Assistant)\s*:\s*", "", full_response, flags=re.IGNORECASE
+        ).strip()
+
+        if not full_response or full_response.lower().strip() in _LLM_FAILURE_MARKERS:
+            full_response = _DIDNT_UNDERSTAND.get(lang, _DIDNT_UNDERSTAND["uz"])
+
+        self.memory.add_message("assistant", full_response)
+        return full_response, lang
+
     async def _handle_wake_word(self):
         """Handle wake word detection — barcha stsenariylar."""
         # --- Barge-in: TTS chalayotgan bo'lsa to'xtat ---
@@ -325,24 +432,12 @@ class BenderAssistant:
                     if self._barge_in:
                         return
 
-                    # 4. LLM
-                    async with AsyncProfiledOperation(self.profiler, "llm_generation"):
-                        response, lang = await self._think(clean, from_voice=True)
+                    # 4. LLM stream → 5. TTS pipeline (birinchi gap tayyor bo'lishi bilan ijro)
+                    async with AsyncProfiledOperation(self.profiler, "llm_tts_pipeline"):
+                        response, lang = await self._stream_voice_response(clean)
 
-                    logger.info("response_ready", lang=lang, preview=response[:50])
                     self._last_interaction = _time.time()
-                    if self._barge_in:
-                        return
-
-                    # 5. TTS + play
-                    async with AsyncProfiledOperation(self.profiler, "speech_synthesis"):
-                        audio_path = await asyncio.to_thread(synthesize, response, lang)
-
-                    if audio_path and Path(audio_path).exists():
-                        await async_play_audio(audio_path)
-                        Path(audio_path).unlink(missing_ok=True)
-                    else:
-                        logger.warning("tts_failed")
+                    logger.info("response_done", lang=lang, preview=response[:50])
 
                 except Exception as e:
                     logger.error("conversation_error", error=str(e))

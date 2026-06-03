@@ -271,8 +271,8 @@ class WakeWordDetector:
         step_bytes = step_samp * 2
         buf = np.zeros(chunk_samples, dtype=np.int16)
 
-        # Startup: 4s kutish — arecord boshlanganda shovqin/echo oldinlash
-        warmup_reads = int(chunk_sec / step_sec) + 20  # ~4s extra
+        # Startup: 1.5s kutish — arecord boshlanganda shovqin/echo oldinlash
+        warmup_reads = int(chunk_sec / step_sec) + 3  # ~1.5s extra
         for _ in range(warmup_reads):
             raw = await asyncio.to_thread(proc.stdout.read, step_bytes)
             if raw:
