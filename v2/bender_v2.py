@@ -36,6 +36,13 @@ import numpy as np
 import structlog
 import yaml
 
+# Display (ixtiyoriy — ulanmasa ishlayveradi)
+try:
+    from v2.display import OLEDDisplay
+    _DISPLAY: OLEDDisplay | None = OLEDDisplay()
+except Exception:
+    _DISPLAY = None
+
 ROOT    = Path(__file__).parent.parent
 _YTDLP  = str(ROOT / ".venv" / "bin" / "yt-dlp")
 
@@ -113,6 +120,16 @@ _SYSTEM_PROMPT = (
 )
 
 logger = structlog.get_logger()
+
+
+def _disp_state(state: str):
+    if _DISPLAY:
+        _DISPLAY.set_state(state)
+
+
+def _disp_stt(text: str):
+    if _DISPLAY:
+        _DISPLAY.set_stt(text)
 
 # ── Language detection ────────────────────────────────────────────────────────
 
@@ -693,6 +710,11 @@ async def main():
     print(f"  Mic          : {_ALSA_INPUT}")
     print(f"  Speaker      : {_ALSA_OUTPUT}")
     print(f"  Log fayl     : {_LOG_FILE}")
+    print(f"  OLED ekran   : {'ulandi (0x3C)' if _DISPLAY and _DISPLAY._ok else 'yoq'}")
+
+    if _DISPLAY:
+        _DISPLAY.start(refresh_sec=2.0)
+    _disp_state("idle")
 
     print("\n  ╔════════════════════════════════════════╗")
     print("  ║  Enter       → gapirish               ║")
@@ -716,29 +738,37 @@ async def main():
 
         # Yozish boshlanadi
         print("  ● Yozilmoqda...", flush=True)
-        _play_beep()   # ding = yozish boshlandi
+        _disp_state("listening")
+        _play_beep()
 
         t_rec = time.monotonic()
-        audio = await record_ptt()   # Enter bosilguncha yozadi
+        audio = await record_ptt()
 
         if not audio:
             print("  (bo'sh)\n")
+            _disp_state("idle")
             continue
 
         rec_ms = int((time.monotonic() - t_rec) * 1000)
         print(f"  ({rec_ms}ms yozildi) → STT...", end="", flush=True)
+        _disp_state("thinking")
 
         try:
             text = await stt(audio)
         except Exception as e:
             print(f" STT xato: {e}\n")
+            _disp_state("error")
+            await asyncio.sleep(1)
+            _disp_state("idle")
             continue
 
         if not text:
             print(" (bo'sh)\n")
+            _disp_state("idle")
             continue
 
         print(f"\n  Siz: {text}")
+        _disp_stt(text)   # oxirgi STT matnini ekranga yoz
 
         # 1. Musiqa to'xtatish buyrug'i
         if is_stop_music(text):
@@ -747,19 +777,23 @@ async def main():
             msg = {"uz": "To'xtatildi.", "ru": "Остановлено.", "en": "Stopped."}.get(lang, "To'xtatildi.")
             await _play_beep_async()
             await tts_stream_full(msg, lang)
+            _disp_state("idle")
 
         # 2. Musiqa ijro etish buyrug'i
         elif is_music_request(text):
             print("  🎵 YouTube...", flush=True)
+            _disp_state("playing")
             query = await _extract_query(text)
             if not query:
-                query = text   # fallback: to'liq matnni qidiruv sifatida ishlatish
+                query = text
             await play_youtube(query)
 
         # 3. Oddiy savol → LLM
         else:
             print("  Bender: ", end="", flush=True)
+            _disp_state("thinking")
             await respond(text)
+            _disp_state("idle")
 
         print()
 
@@ -769,3 +803,7 @@ if __name__ == "__main__":
         asyncio.run(main())
     except KeyboardInterrupt:
         print("\nTo'xtatildi.")
+    finally:
+        stop_music()
+        if _DISPLAY:
+            _DISPLAY.stop()
