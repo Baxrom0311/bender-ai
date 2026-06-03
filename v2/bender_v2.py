@@ -23,6 +23,7 @@ import json
 import os
 import re
 import select
+import shutil
 import subprocess
 import sys
 import threading
@@ -35,7 +36,8 @@ import numpy as np
 import structlog
 import yaml
 
-ROOT = Path(__file__).parent.parent
+ROOT    = Path(__file__).parent.parent
+_YTDLP  = str(ROOT / ".venv" / "bin" / "yt-dlp")
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
@@ -433,7 +435,137 @@ async def record_ptt() -> bytes:
     return _pcm_to_wav(frames)
 
 
-# ── LLM + TTS pipeline: sentence streaming ───────────────────────────────────
+# ── YouTube Music ─────────────────────────────────────────────────────────────
+#
+#  yt-dlp  → audio URL (YouTube search)
+#  ffmpeg  → audio decode → raw PCM
+#  aplay   → speaker
+#
+#  "Shahzoda qo'shig'ini qo'yib ber" → play
+#  "to'xtat" / "stop"               → stop
+
+_MUSIC_FF:    subprocess.Popen | None = None   # ffmpeg jarayoni
+_MUSIC_APLAY: subprocess.Popen | None = None   # aplay jarayoni
+
+_MUSIC_PLAY_RE = re.compile(
+    r"\b(qo['']shiq|kuy|musiqa|song|music|yutub|youtube|yt)\b"
+    r"|\b(qo['']yib\s*ber|qo['']y|ijro\s*et|play|boshlat|chalish)\b",
+    re.I,
+)
+_MUSIC_STOP_RE = re.compile(
+    r"^\s*(to['']xtat|stop|bas|yetadi|jim\s*bo['']l|pause|pauza|keyingisi|next)\b",
+    re.I,
+)
+
+
+def is_music_request(text: str) -> bool:
+    return bool(_MUSIC_PLAY_RE.search(text))
+
+
+def is_stop_music(text: str) -> bool:
+    return bool(_MUSIC_STOP_RE.search(text))
+
+
+def stop_music():
+    global _MUSIC_FF, _MUSIC_APLAY
+    for proc in (_MUSIC_APLAY, _MUSIC_FF):
+        if proc and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+    _MUSIC_FF = _MUSIC_APLAY = None
+
+
+async def _get_youtube_url(query: str) -> str:
+    """yt-dlp orqali YouTube dan birinchi natija audio URL ini olish."""
+    try:
+        r = await asyncio.to_thread(
+            subprocess.run,
+            [_YTDLP, "--default-search", "ytsearch",
+             "--format", "bestaudio/best",
+             "--get-url", "--no-playlist",
+             "--quiet", "--no-warnings",
+             f"ytsearch1:{query}"],
+            capture_output=True, text=True, timeout=20,
+        )
+        url = r.stdout.strip().splitlines()[0] if r.stdout.strip() else ""
+        return url
+    except Exception as e:
+        logger.error("ytdlp_error", error=str(e))
+        return ""
+
+
+async def _get_video_title(query: str) -> str:
+    """Qo'shiq nomini olish (foydalanuvchiga aytish uchun)."""
+    try:
+        r = await asyncio.to_thread(
+            subprocess.run,
+            [_YTDLP, "--default-search", "ytsearch",
+             "--get-title", "--no-playlist",
+             "--quiet", "--no-warnings",
+             f"ytsearch1:{query}"],
+            capture_output=True, text=True, timeout=15,
+        )
+        return r.stdout.strip().splitlines()[0][:60] if r.stdout.strip() else ""
+    except Exception:
+        return ""
+
+
+async def play_youtube(query: str):
+    """YouTube dan qo'shiq qidirish va ijro etish."""
+    global _MUSIC_FF, _MUSIC_APLAY
+
+    stop_music()   # oldingi musiqa to'xtatilsin
+
+    lang = _detect_lang(query)
+    _msg = {"uz": f"Qidirmoqdaman: {query}", "ru": f"Ищу: {query}", "en": f"Searching: {query}"}
+    await _play_beep_async()
+    await tts_stream_full(_msg.get(lang, _msg["uz"]), lang)
+
+    url = await _get_youtube_url(query)
+    if not url:
+        _err = {"uz": "Topilmadi. Qayta urinib ko'ring.", "ru": "Не найдено.", "en": "Not found."}
+        await tts_stream_full(_err.get(lang, _err["uz"]), lang)
+        return
+
+    title = await _get_video_title(query)
+    if title:
+        _playing = {"uz": f"Ijro etilmoqda: {title}", "ru": f"Воспроизводится: {title}", "en": f"Playing: {title}"}
+        await tts_stream_full(_playing.get(lang, _playing["uz"]), lang)
+
+    # ffmpeg → raw PCM → aplay (background, to'xtatilgunicha ijro etadi)
+    _MUSIC_FF = subprocess.Popen(
+        ["ffmpeg", "-loglevel", "quiet", "-i", url,
+         "-f", "s16le", "-ar", str(_SAMPLE_RATE), "-ac", "1", "-"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+    _MUSIC_APLAY = subprocess.Popen(
+        ["aplay", "-D", _ALSA_OUTPUT, "-f", "S16_LE",
+         "-r", str(_SAMPLE_RATE), "-c", "1", "-"],
+        stdin=_MUSIC_FF.stdout,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    _MUSIC_FF.stdout.close()
+    logger.info("music_started", query=query, title=title[:40] if title else "")
+
+
+async def _extract_query(text: str) -> str:
+    """Foydalanuvchi so'rovidan qo'shiq nomini LLM bilan ajratib olish."""
+    full = ""
+    async for chunk in llm_stream(
+        text,
+        system=(
+            "Extract only the song title or artist name from the request. "
+            "Return ONLY the name (1-5 words), nothing else. No punctuation."
+        ),
+    ):
+        full += chunk
+    return full.strip().strip("\"'.,")
+
+
+# ── LLM + TTS pipeline ────────────────────────────────────────────────────────
 
 _SENT_RE = re.compile(r'(?<=[.!?…])\s+')
 
@@ -554,9 +686,28 @@ async def main():
             continue
 
         print(f"\n  Siz: {text}")
-        print("  Bender: ", end="", flush=True)
 
-        await respond(text)
+        # 1. Musiqa to'xtatish buyrug'i
+        if is_stop_music(text):
+            stop_music()
+            lang = _detect_lang(text)
+            msg = {"uz": "To'xtatildi.", "ru": "Остановлено.", "en": "Stopped."}.get(lang, "To'xtatildi.")
+            await _play_beep_async()
+            await tts_stream_full(msg, lang)
+
+        # 2. Musiqa ijro etish buyrug'i
+        elif is_music_request(text):
+            print("  🎵 YouTube...", flush=True)
+            query = await _extract_query(text)
+            if not query:
+                query = text   # fallback: to'liq matnni qidiruv sifatida ishlatish
+            await play_youtube(query)
+
+        # 3. Oddiy savol → LLM
+        else:
+            print("  Bender: ", end="", flush=True)
+            await respond(text)
+
         print()
 
 
