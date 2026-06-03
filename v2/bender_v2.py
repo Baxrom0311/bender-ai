@@ -150,12 +150,24 @@ async def stt(wav_bytes: bytes) -> str:
         "generationConfig": {"temperature": 0},
     }
     t0 = time.monotonic()
-    async with httpx.AsyncClient(timeout=12) as client:
-        resp = await client.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{_gemini_model}:generateContent?key={_gemini_key}",
-            json=payload,
-        )
-        resp.raise_for_status()
+    last_err = None
+    for attempt in range(3):  # 503 da 2 marta qayta urinish
+        try:
+            async with httpx.AsyncClient(timeout=12) as client:
+                resp = await client.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{_gemini_model}:generateContent?key={_gemini_key}",
+                    json=payload,
+                )
+                resp.raise_for_status()
+            break
+        except httpx.HTTPStatusError as e:
+            last_err = e
+            if e.response.status_code == 503 and attempt < 2:
+                await asyncio.sleep(0.8)
+                continue
+            raise
+    else:
+        raise last_err
 
     data = resp.json()
     # Robust parsing — response tuzilishi har doim bir xil emas
@@ -389,6 +401,7 @@ async def respond(text: str):
         if first_audio:
             logger.info("first_audio_ms", ms=int((time.monotonic() - t0) * 1000))
             first_audio = False
+            await _play_beep_async()   # ← javobdan oldin ding
         await tts_stream(sentence, lang)
 
     play_task: asyncio.Task | None = None
@@ -467,6 +480,10 @@ def _play_beep():
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             ).wait(timeout=3)
             return
+
+
+async def _play_beep_async():
+    await asyncio.to_thread(_play_beep)
 
 
 # ── Main loop ─────────────────────────────────────────────────────────────────
