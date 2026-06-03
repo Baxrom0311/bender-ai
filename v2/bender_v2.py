@@ -25,6 +25,7 @@ import re
 import select
 import subprocess
 import sys
+import threading
 import time
 import wave
 from pathlib import Path
@@ -293,73 +294,24 @@ async def tts_stream(text: str, lang: str = "uz"):
         _current_aplay = None
 
 
-# ── Audio recording — VAD (arecord subprocess) ────────────────────────────────
+# ── Audio recording — Push-to-Talk ───────────────────────────────────────────
+#
+#  1-Enter → yozish boshlanadi
+#  2-Enter → yozish to'xtatiladi va STT ga yuboriladi
+#
+#  VAD yo'q → qisqa so'zlar ("Parij", "bir") ham to'liq yoziladi
 
-def record_until_silence(
-    max_sec: float = 12.0,
-    silence_ms: int = 650,
-    start_timeout_sec: float = 7.0,
-    energy_threshold_rms: float = 0.004,
-) -> bytes:
-    """arecord → VAD → WAV bytes. Silence detection real-time."""
-    chunk_ms       = 80
-    chunk_samples  = int(_SAMPLE_RATE * chunk_ms / 1000)
-    chunk_bytes    = chunk_samples * 2
-    sil_needed     = silence_ms // chunk_ms
-    timeout_chunks = int(start_timeout_sec * 1000 / chunk_ms)
-    max_chunks     = int(max_sec * 1000 / chunk_ms)
-    thr_raw        = energy_threshold_rms * 32768.0
-
-    proc = subprocess.Popen(
-        ["arecord", "-D", _ALSA_INPUT, "-f", "S16_LE",
-         "-r", str(_SAMPLE_RATE), "-c", "1", "-q", "-"],
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-    )
-
-    frames, sil_count, speech_started, n = [], 0, False, 0
-    try:
-        while n < max_chunks:
-            chunk = proc.stdout.read(chunk_bytes)
-            if not chunk or len(chunk) < chunk_bytes:
-                break
-            n += 1
-            samples = np.frombuffer(chunk, dtype=np.int16).astype(np.float32)
-            rms = float(np.sqrt(np.mean(samples ** 2)))
-
-            if not speech_started:
-                if rms > thr_raw:
-                    speech_started = True
-                    frames.append(chunk)
-                elif n > timeout_chunks:
-                    break
-            else:
-                frames.append(chunk)
-                if rms <= thr_raw:
-                    sil_count += 1
-                    if sil_count >= sil_needed:
-                        break
-                else:
-                    sil_count = 0
-    finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-
+def _pcm_to_wav(frames: list[bytes]) -> bytes:
+    """Raw PCM frames list → WAV bytes (gain normalization bilan)."""
     if not frames:
         return b""
-
     raw = b"".join(frames)
-
-    # Software gain if signal is weak
     s = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
     rms = float(np.sqrt(np.mean(s ** 2)))
     if 0 < rms < 2000:
         gain = min(4000.0 / (rms + 1e-6), 30.0)
         s = np.clip(s * gain, -32767, 32767)
         raw = s.astype(np.int16).tobytes()
-
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
         wf.setnchannels(1)
@@ -367,6 +319,45 @@ def record_until_silence(
         wf.setframerate(_SAMPLE_RATE)
         wf.writeframes(raw)
     return buf.getvalue()
+
+
+async def record_ptt() -> bytes:
+    """Push-to-talk: yozadi, Enter bosilgunicha to'xtamaydi."""
+    chunk_bytes = int(_SAMPLE_RATE * 0.08) * 2   # 80ms chunks
+    stop_flag   = threading.Event()
+    frames: list[bytes] = []
+
+    proc = subprocess.Popen(
+        ["arecord", "-D", _ALSA_INPUT, "-f", "S16_LE",
+         "-r", str(_SAMPLE_RATE), "-c", "1", "-q", "-"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    )
+
+    def _record_thread():
+        while not stop_flag.is_set():
+            try:
+                chunk = proc.stdout.read(chunk_bytes)
+                if chunk:
+                    frames.append(chunk)
+            except Exception:
+                break
+
+    t = threading.Thread(target=_record_thread, daemon=True)
+    t.start()
+
+    try:
+        # Ikkinchi Enter bosilguncha kutish
+        await asyncio.to_thread(input, "  🎤 Gapiring... [Enter = to'xtat] ")
+    finally:
+        stop_flag.set()
+        proc.terminate()
+        try:
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        t.join(timeout=3)
+
+    return _pcm_to_wav(frames)
 
 
 # ── LLM + TTS pipeline: sentence streaming ───────────────────────────────────
@@ -429,25 +420,14 @@ def _drain_stdin():
         pass
 
 
-async def _keyboard_trigger():
-    """Enter bosing → trigger. 'q' + Enter → chiqish."""
-    print("\n  ╔══════════════════════════════════╗")
-    print("  ║  Enter → gapiring                ║")
-    print("  ║  q + Enter → chiqish             ║")
-    print("  ╚══════════════════════════════════╝\n")
-
-    while True:
-        # Oldingi interaksiyadan qolgan bufferni tozalash
-        _drain_stdin()
-        try:
-            line = await asyncio.to_thread(input, "  [Enter] > ")
-        except (EOFError, KeyboardInterrupt):
-            break
-        stripped = line.strip().lower()
-        if stripped in ("q", "quit", "exit", "chiq"):
-            print("Chiqilmoqda...")
-            break
-        yield  # har qanday Enter trigger
+async def _wait_start() -> bool:
+    """Enter = boshlash, 'q' = chiqish. True qaytarsa boshlash, False = chiqish."""
+    _drain_stdin()
+    try:
+        line = await asyncio.to_thread(input, "\n  [Enter = boshlash | q = chiqish] > ")
+    except (EOFError, KeyboardInterrupt):
+        return False
+    return line.strip().lower() not in ("q", "quit", "chiq", "exit")
 
 
 # ── Ding beep ─────────────────────────────────────────────────────────────────
@@ -479,19 +459,31 @@ async def main():
     print(f"  Mic          : {_ALSA_INPUT}")
     print(f"  Speaker      : {_ALSA_OUTPUT}")
 
-    async for _ in _keyboard_trigger():
-        print("  ● Tinglayapman...", end=" ", flush=True)
-        _play_beep()
+    print("\n  ╔══════════════════════════════════╗")
+    print("  ║  Enter → yozishni boshlash       ║")
+    print("  ║  Enter → to'xtatish va yuborish  ║")
+    print("  ║  q + Enter → chiqish             ║")
+    print("  ╚══════════════════════════════════╝")
+
+    while True:
+        go = await _wait_start()
+        if not go:
+            print("Chiqilmoqda...")
+            break
+
+        # Yozish boshlanadi
+        print("  ● Yozilmoqda...", flush=True)
+        _play_beep()   # ding = yozish boshlandi
 
         t_rec = time.monotonic()
-        audio = await asyncio.to_thread(record_until_silence)
+        audio = await record_ptt()   # Enter bosilguncha yozadi
 
         if not audio:
-            print(" (nutq aniqlanmadi)\n")
+            print("  (bo'sh)\n")
             continue
 
         rec_ms = int((time.monotonic() - t_rec) * 1000)
-        print(f" ({rec_ms}ms) → STT...", end="", flush=True)
+        print(f"  ({rec_ms}ms yozildi) → STT...", end="", flush=True)
 
         try:
             text = await stt(audio)
