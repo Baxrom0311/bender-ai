@@ -21,6 +21,24 @@ from alisa.services.performance_monitor import get_performance_monitor
 
 logger = structlog.get_logger()
 
+_DEBUG_AUDIO_DIR = Path("/tmp/bender_audio")
+
+
+def _save_debug_audio(audio_bytes: bytes, idx: int) -> None:
+    """Har bir interaksiyaning audio ni saqlash (debug uchun)."""
+    try:
+        _DEBUG_AUDIO_DIR.mkdir(exist_ok=True)
+        # Eski fayllarni o'chirish (faqat oxirgi 5 ta saqlash)
+        files = sorted(_DEBUG_AUDIO_DIR.glob("*.wav"))
+        for old in files[:-4]:
+            old.unlink(missing_ok=True)
+        from datetime import datetime
+        ts = datetime.now().strftime("%H%M%S")
+        out = _DEBUG_AUDIO_DIR / f"{ts}_rec{idx:03d}.wav"
+        out.write_bytes(audio_bytes)
+    except Exception:
+        pass
+
 
 async def async_generate(prompt: str, system_prompt: str = None) -> str:
     """Async LLM generation function for testing compatibility."""
@@ -94,13 +112,10 @@ _LLM_FAILURE_MARKERS = {
 }
 
 ALISA_SYSTEM_PROMPT_UZ = (
-    "Sen Bender — Raspberry Pi 5 da ishlaydigan mahalliy o'zbek tilidagi ovozli yordamchisan. "
-    "QOIDA: Har doim va faqat sof o'zbek tilida javob ber. Boshqa tilda hech qachon gaplashma. "
-    "Kiruvchi matn mikrofon va STT (ovoz-matn) tizimi orqali aniqlangan — "
-    "so'zlarda xato yoki noto'g'ri transkripsiya bo'lishi mumkin. "
-    "Kontekstdan to'g'ri ma'noni tushun, xatolarni to'g'rilab javob ber. "
-    "Javoblaring qisqa (1-3 gap), aniq va foydali bo'lsin. "
-    "Matematika, vaqt, ob-havo, umumiy bilim savollarga javob ber."
+    "Sen Bender — aqlli yordamchisan. "
+    "Har qanday savolga javob ber: bilim, hisob, tarjima, maslahat, suhbat. "
+    "Foydalanuvchi qaysi tilda gapirsa, shu tilda javob ber. "
+    "Javob 1-2 gap, qisqa va aniq."
 )
 
 
@@ -122,6 +137,17 @@ class BenderAssistant:
         self.llm_manager = LLMManager()
         self._busy = False        # hozir jarayon bor
         self._barge_in = False    # yangi wake word keldi, to'xtat
+        self._last_interaction = 0.0  # oxirgi interaksiya vaqti
+
+        # Ollama ga o'tganda ovozli xabar
+        async def _offline_notify():
+            audio_path = await asyncio.to_thread(
+                synthesize, "Oflayn rejim. Javob tayyorlanmoqda, kuting.", "uz"
+            )
+            if audio_path:
+                await async_play_audio(audio_path)
+                from pathlib import Path as _P; _P(audio_path).unlink(missing_ok=True)
+        self.llm_manager._offline_notify_cb = _offline_notify
         
         init_time = time.time() - start_time
         logger.info("assistant_initialized", init_time_ms=int(init_time * 1000), 
@@ -198,6 +224,10 @@ class BenderAssistant:
 
         response = await self.llm_manager.generate(prompt, system_prompt=system_prompt)
 
+        # "Bender:" prefiksini olib tashlash
+        import re as _re
+        response = _re.sub(r"^(Bender|Alisa|Assistant)\s*:\s*", "", response, flags=_re.IGNORECASE).strip()
+
         # LLM xato qaytarsa → til bo'yicha "tushunmadim"
         if not response or response.lower().strip() in _LLM_FAILURE_MARKERS:
             response = _DIDNT_UNDERSTAND.get(lang, _DIDNT_UNDERSTAND["uz"])
@@ -225,6 +255,13 @@ class BenderAssistant:
                         if self.memory_manager.monitor_and_cleanup():
                             logger.info("memory_cleanup_performed")
 
+                    # Uzoq jim bo'lsa (10 daqiqa) — conversation xotirasini tozalash
+                    import time as _time
+                    idle_timeout = self.config.get("assistant", {}).get("idle_reset_min", 10) * 60
+                    if self._last_interaction > 0 and (_time.time() - self._last_interaction) > idle_timeout:
+                        self.memory.clear()
+                        logger.info("conversation_reset_idle")
+
                     # 1. Tasdiq ovozi (config dan olinadi, default: ding.wav)
                     a_cfg = self.config.get("assistant", {})
                     snd_name = a_cfg.get("confirmation_sound", "ding.wav")
@@ -236,8 +273,8 @@ class BenderAssistant:
                         signal = root / "beep16k.wav"
                     if signal.exists():
                         await async_play_audio(str(signal))
-                    # WebRTC AGC stabilizatsiyasini kutish (0.6s)
-                    await asyncio.sleep(0.6)
+                    # Ding ovozi tugaguncha kutish
+                    await asyncio.sleep(0.5)
 
                     # 2. Tinglash — WebRTC stabilizatsiyadan keyin threshold yuqori
                     # Background adapted: ~200-300 RMS, Speech: ~1200+
@@ -247,11 +284,12 @@ class BenderAssistant:
                     timeout  = a_cfg.get("listen_start_timeout", 8.0)
                     logger.info("listening", max_sec=max_sec, silence_ms=sil_ms)
                     async with AsyncProfiledOperation(self.profiler, "audio_recording"):
+                        threshold = a_cfg.get("energy_threshold_rms", 0.002)
                         audio_data = await async_record_until_silence(
                             max_sec=max_sec,
                             silence_ms=sil_ms,
                             start_timeout_sec=timeout,
-                            energy_threshold_rms=0.006
+                            energy_threshold_rms=threshold
                         )
 
                     # Gapirmadi → "Ha?" deysin, yana bir marta kut
@@ -269,6 +307,9 @@ class BenderAssistant:
 
                     if self._barge_in:
                         return
+
+                    # Debug: audio ni saqlash (eshitish uchun)
+                    _save_debug_audio(audio_data, self.interaction_count)
 
                     # 3. STT
                     logger.info("transcribing")
@@ -289,6 +330,7 @@ class BenderAssistant:
                         response, lang = await self._think(clean, from_voice=True)
 
                     logger.info("response_ready", lang=lang, preview=response[:50])
+                    self._last_interaction = _time.time()
                     if self._barge_in:
                         return
 

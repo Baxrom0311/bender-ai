@@ -20,7 +20,7 @@ from alisa.core.validator import validate_system, get_system_info
 from alisa.brain.llm_manager import get_llm_manager
 from alisa.services.health import get_system_stats, check_memory_pressure
 from alisa.voice.audio_io import test_audio_devices
-from alisa.core.assistant import AlisaAssistant
+from alisa.core.assistant import BenderAssistant
 
 logger = structlog.get_logger()
 
@@ -94,7 +94,8 @@ class PiDeploymentTester:
         try:
             config = get_config()
             
-            # Check critical config sections        required_sections = ["llm", "whisper", "piper"]
+            # Check critical config sections
+            required_sections = ["llm", "whisper", "piper"]
             missing_sections = [s for s in required_sections if s not in config]
             
             if missing_sections:
@@ -290,7 +291,7 @@ class PiDeploymentTester:
         """Test end-to-end integration."""
         try:
             # Create assistant
-            assistant = AlisaAssistant()
+            assistant = BenderAssistant()
             
             # Test text processing (simulates Telegram input)
             response = await assistant.process_text("Salom")

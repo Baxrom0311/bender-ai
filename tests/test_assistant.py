@@ -6,13 +6,13 @@ from unittest.mock import patch, MagicMock, AsyncMock
 from pathlib import Path
 
 from alisa.core.config import reset_config
-from alisa.core.assistant import AlisaAssistant, ALISA_SYSTEM_PROMPT_UZ
+from alisa.core.assistant import BenderAssistant, ALISA_SYSTEM_PROMPT_UZ
 
 
 def test_assistant_init():
-    """AlisaAssistant initializes correctly."""
+    """BenderAssistant initializes correctly."""
     reset_config()
-    assistant = AlisaAssistant()
+    assistant = BenderAssistant()
     assert not assistant.is_running
     assert assistant.config is not None
 
@@ -22,7 +22,7 @@ def test_assistant_init():
 async def test_assistant_start_stop(mock_detect):
     """Assistant starts and stops correctly."""
     reset_config()
-    assistant = AlisaAssistant()
+    assistant = BenderAssistant()
     
     # Mock wake word detection to return immediately
     mock_detect.return_value = None
@@ -46,7 +46,7 @@ async def test_assistant_start_stop(mock_detect):
 async def test_process_text():
     """process_text generates response for text input."""
     reset_config()
-    assistant = AlisaAssistant()
+    assistant = BenderAssistant()
     
     # Use a complex question that won't be caught by intent detection
     with patch.object(assistant.llm_manager, 'generate', new_callable=AsyncMock) as mock_generate:
@@ -62,7 +62,7 @@ async def test_process_text():
 async def test_process_text_error_handling():
     """process_text handles errors gracefully."""
     reset_config()
-    assistant = AlisaAssistant()
+    assistant = BenderAssistant()
     
     # Mock the LLM manager to raise an exception
     with patch.object(assistant.llm_manager, 'generate', side_effect=Exception("LLM error")):
@@ -81,7 +81,7 @@ async def test_handle_wake_word(mock_record, mock_transcribe,
                                mock_synthesize, mock_play, mock_path):
     """_handle_wake_word processes full conversation flow."""
     reset_config()
-    assistant = AlisaAssistant()
+    assistant = BenderAssistant()
     
     # Mock the full pipeline with AsyncMock for async operations
     mock_record.return_value = b"fake_audio_data"
@@ -104,8 +104,8 @@ async def test_handle_wake_word(mock_record, mock_transcribe,
         mock_record.assert_called_once()  # VAD function called with default params
         mock_transcribe.assert_called_once_with(b"fake_audio_data")
         mock_generate.assert_called_once()
-        mock_synthesize.assert_called_once_with("Kvant fizikasi haqida...")
-        mock_play.assert_called_once_with("/tmp/response.wav")
+        mock_synthesize.assert_called_once_with("Kvant fizikasi haqida...", "uz")
+        mock_play.assert_any_call("/tmp/response.wav")
         mock_path_obj.unlink.assert_called_once_with(missing_ok=True)
 
 
@@ -115,7 +115,7 @@ async def test_handle_wake_word(mock_record, mock_transcribe,
 async def test_handle_wake_word_no_speech(mock_record, mock_transcribe):
     """_handle_wake_word handles empty transcription."""
     reset_config()
-    assistant = AlisaAssistant()
+    assistant = BenderAssistant()
     
     mock_record.return_value = b"fake_audio_data"
     mock_transcribe.return_value = ""  # Empty transcription
@@ -137,7 +137,7 @@ async def test_handle_wake_word_uses_memory(mock_record, mock_transcribe,
                                           mock_synthesize, mock_play, mock_path):
     """_handle_wake_word adds messages to conversation memory."""
     reset_config()
-    assistant = AlisaAssistant()
+    assistant = BenderAssistant()
     
     # Mock the full pipeline
     mock_record.return_value = b"fake_audio_data"
@@ -170,7 +170,7 @@ async def test_handle_wake_word_uses_memory(mock_record, mock_transcribe,
 async def test_process_text_none():
     """process_text handles None input gracefully."""
     reset_config()
-    assistant = AlisaAssistant()
+    assistant = BenderAssistant()
     
     response = await assistant.process_text(None)
     
@@ -181,7 +181,7 @@ async def test_process_text_none():
 async def test_process_text_empty_string():
     """process_text handles empty string input gracefully."""
     reset_config()
-    assistant = AlisaAssistant()
+    assistant = BenderAssistant()
     
     response = await assistant.process_text("")
     
@@ -192,7 +192,7 @@ async def test_process_text_empty_string():
 async def test_process_text_non_string():
     """process_text handles non-string input gracefully."""
     reset_config()
-    assistant = AlisaAssistant()
+    assistant = BenderAssistant()
     
     response = await assistant.process_text(123)
     
@@ -203,7 +203,7 @@ async def test_process_text_non_string():
 async def test_uzbek_system_prompt_used():
     """Verify that the Uzbek system prompt is used for Uzbek text."""
     reset_config()
-    assistant = AlisaAssistant()
+    assistant = BenderAssistant()
     
     # Mock the LLMManager to capture the system prompt
     with patch.object(assistant.llm_manager, 'generate', new_callable=AsyncMock) as mock_generate:

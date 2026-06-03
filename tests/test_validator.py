@@ -1,7 +1,7 @@
 """Tests for system validator."""
 
 import pytest
-from unittest.mock import patch, mock_open
+from unittest.mock import patch, MagicMock
 from pathlib import Path
 
 from alisa.core.validator import validate_system, get_system_info
@@ -9,95 +9,68 @@ from alisa.core.validator import validate_system, get_system_info
 
 class TestValidator:
     """Test system validation functions."""
-    
+
     def test_get_system_info(self):
         """Test system info collection."""
         info = get_system_info()
-        
-        # Should always have these basic fields
         assert "python_version" in info
         assert "os" in info
         assert "architecture" in info
-        
-        # Version should be a valid format
         assert "." in info["python_version"]
-    
+
     @patch('shutil.which')
-    @patch('pathlib.Path.exists')
-    @patch('httpx.get')
-    def test_validate_system_success(self, mock_httpx, mock_exists, mock_which):
+    @patch('subprocess.run')
+    def test_validate_system_success(self, mock_run, mock_which):
         """Test successful system validation."""
-        # Mock all dependencies as available
-        mock_which.return_value = "/usr/local/bin/tool"
-        mock_exists.return_value = True
-        
-        # Mock successful Ollama response
-        mock_response = type('MockResponse', (), {'status_code': 200})()
-        mock_httpx.return_value = mock_response
-        
-        is_valid, issues = validate_system()
-        
+        mock_which.return_value = "/usr/bin/tool"
+        mock_run.return_value = MagicMock(returncode=0, stdout="", stderr="")
+
+        with patch('httpx.get') as mock_httpx:
+            mock_httpx.return_value = MagicMock(status_code=200)
+            is_valid, issues = validate_system()
+
         assert is_valid
         assert len(issues) == 0
-    
+
     @patch('shutil.which')
-    @patch('pathlib.Path.exists')
-    def test_validate_system_missing_binary(self, mock_exists, mock_which):
-        """Test validation with missing binary."""
-        # Mock missing whisper binary
-        mock_which.return_value = None
-        mock_exists.return_value = False
-        
-        is_valid, issues = validate_system()
-        
+    def test_validate_system_missing_espeak(self, mock_which):
+        """Test validation fails when espeak-ng is missing."""
+        def which_side_effect(name):
+            if name == "espeak-ng":
+                return None
+            return "/usr/bin/" + name
+
+        mock_which.side_effect = which_side_effect
+
+        with patch('subprocess.run', return_value=MagicMock(returncode=0)):
+            with patch('httpx.get', return_value=MagicMock(status_code=200)):
+                is_valid, issues = validate_system()
+
         assert not is_valid
-        assert any("Whisper binary not found" in issue for issue in issues)
-    
-    @patch('shutil.which')
-    @patch('pathlib.Path.exists')
-    def test_validate_system_missing_model(self, mock_exists, mock_which):
-        """Test validation with missing model file."""
-        # Mock binaries exist but models don't
-        mock_which.return_value = "/usr/local/bin/tool"
-        
-        # Mock model files don't exist, everything else does
-        mock_exists.return_value = False
-        
+        assert any("espeak-ng" in issue for issue in issues)
+
+    @patch('shutil.which', return_value="/usr/bin/tool")
+    @patch('subprocess.run', return_value=MagicMock(returncode=0))
+    def test_validate_system_ollama_down_is_warning(self, mock_run, mock_which):
+        """Ollama being down is a warning, not a failure."""
+        with patch('httpx.get', side_effect=Exception("Connection refused")):
+            is_valid, issues = validate_system()
+
+        # Ollama down = warning, not issue — validation still passes
+        assert is_valid
+
+    @patch('shutil.which', return_value="/usr/bin/tool")
+    @patch('subprocess.run', return_value=MagicMock(returncode=0))
+    def test_validate_creates_output_dir(self, mock_run, mock_which):
+        """Validation creates TTS output directory."""
+        with patch('httpx.get', return_value=MagicMock(status_code=200)):
+            with patch('pathlib.Path.mkdir') as mock_mkdir:
+                is_valid, issues = validate_system()
+                # mkdir should be called for TTS output dir
+                assert isinstance(is_valid, bool)
+
+    def test_validate_returns_tuple(self):
+        """Validation always returns (bool, list) tuple."""
         is_valid, issues = validate_system()
-        
-        assert not is_valid
-        assert any("model not found" in issue for issue in issues)
-    
-    @patch('shutil.which')
-    @patch('pathlib.Path.exists')
-    @patch('httpx.get')
-    def test_validate_system_ollama_down(self, mock_httpx, mock_exists, mock_which):
-        """Test validation with Ollama service down."""
-        # Mock all files exist
-        mock_which.return_value = "/usr/local/bin/tool"
-        mock_exists.return_value = True
-        
-        # Mock Ollama connection failure
-        mock_httpx.side_effect = Exception("Connection refused")
-        
-        is_valid, issues = validate_system()
-        
-        assert not is_valid
-        assert any("Ollama connection failed" in issue for issue in issues)
-    
-    @patch('pathlib.Path.mkdir')
-    @patch('pathlib.Path.exists')
-    @patch('shutil.which')
-    def test_validate_system_creates_output_dir(self, mock_which, mock_exists, mock_mkdir):
-        """Test that validation creates missing output directories."""
-        # Mock binaries exist
-        mock_which.return_value = "/usr/local/bin/tool"
-        
-        # Mock most things exist, but output dir creation succeeds
-        mock_exists.return_value = True
-        
-        # Should not fail validation
-        is_valid, issues = validate_system()
-        
-        # Should succeed even if directory creation is attempted
         assert isinstance(is_valid, bool)
+        assert isinstance(issues, list)

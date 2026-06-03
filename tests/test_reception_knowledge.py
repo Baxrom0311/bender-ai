@@ -81,7 +81,7 @@ class TestKnowledgeBase:
         greeting = self.kb.get_greeting()
         assert greeting is not None
         assert "Assalomu alaykum" in greeting
-        assert "Alisa" in greeting
+        assert "Bender" in greeting
     
     def test_get_default_response(self):
         """Test default response."""

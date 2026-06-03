@@ -3,16 +3,16 @@
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
 
-from alisa.services.benchmark import AlisaBenchmark, get_benchmark
+from alisa.services.benchmark import BenderBenchmark, get_benchmark
 
 
-class TestAlisaBenchmark:
+class TestBenderBenchmark:
     """Test benchmark functionality."""
     
     @pytest.fixture
     def benchmark(self):
         """Create benchmark instance."""
-        return AlisaBenchmark()
+        return BenderBenchmark()
     
     @pytest.mark.asyncio
     async def test_llm_benchmark(self, benchmark):
@@ -225,7 +225,7 @@ class TestAlisaBenchmark:
         benchmark2 = get_benchmark()
         
         assert benchmark1 is benchmark2
-        assert isinstance(benchmark1, AlisaBenchmark)
+        assert isinstance(benchmark1, BenderBenchmark)
     
     @pytest.mark.asyncio
     async def test_benchmark_error_handling(self, benchmark):

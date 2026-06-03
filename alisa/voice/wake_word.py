@@ -283,7 +283,9 @@ class WakeWordDetector:
         logger.info("local_svm_ready", threshold=threshold)
         # Ketma-ket frame larda confirm qilish (false positive kamaytirish)
         consec = 0
-        CONFIRM_FRAMES = 2  # 2 ketma-ket frame >=threshold → trigger
+        CONFIRM_FRAMES = 3  # 3 ketma-ket frame >=threshold → trigger (0.6s)
+        # RMS gate: hozirgi mic uchun 0.003 normalized
+        RMS_GATE = 0.003
 
         try:
             while self.is_listening:
@@ -296,10 +298,9 @@ class WakeWordDetector:
                 buf = np.roll(buf, -len(new_samples))
                 buf[-len(new_samples):] = new_samples
 
-                # USB mic: background ~0.0035, nutq ~0.006
-                # Gate 0.005 → fon shovqin filtrlanadi, nutq o'tadi
+                # RMS gate: fon shovqin filtrlanadi
                 rms = float(np.sqrt(np.mean(buf.astype(np.float32)**2))) / 32768.0
-                if rms < 0.005:
+                if rms < RMS_GATE:
                     consec = 0
                     continue
 

@@ -124,13 +124,16 @@ class LLMManager:
                 # Ollama ishlatilsa foydalanuvchiga bildirish (sekin bo'lishi mumkin)
                 if provider_name == "ollama" and self.last_successful_provider != "ollama":
                     logger.info("offline_mode_activated")
+                    # Callback orqali UI ga xabar berish
+                    if hasattr(self, '_offline_notify_cb') and self._offline_notify_cb:
+                        await self._offline_notify_cb()
 
                 # Ollama (kichik lokal model) uchun qisqa system prompt
                 effective_system = system_prompt
                 if provider_name == "ollama" and system_prompt:
                     effective_system = (
-                        "O'zbek tilida qisqa javob ber (1-2 gap). "
-                        "Savol xato so'zlar bo'lishi mumkin — kontekstdan to'g'ri ma'noni tushun."
+                        "Sen Bender — o'zbek tilidagi ovozli yordamchisan. "
+                        "FAQAT o'zbek tilida javob ber. 1-2 gap, qisqa."
                     )
 
                 # Try to generate with timeout
@@ -178,7 +181,7 @@ class LLMManager:
         
         # All providers failed
         logger.error("all_providers_failed", provider_count=len(ordered_providers))
-        return "Kechirasiz, javob bera olmadim."
+        return "Internet yo'q. Keyinroq urinib ko'ring."
     
     async def warmup(self) -> None:
         """Pre-load models by sending a minimal request (reduces cold start latency)."""

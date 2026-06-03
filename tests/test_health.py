@@ -249,7 +249,7 @@ class TestHealthMonitoring:
         assert result["available_mb"] == 100.0
         assert result["memory_percent"] == 95.0
         assert result["swap_percent"] == 15.0
-        assert "Consider restarting Alisa" in result["suggestions"][0]
+        assert "Consider restarting Bender" in result["suggestions"][0]
 
     @patch('alisa.services.health.psutil.virtual_memory')
     @patch('alisa.services.health.psutil.swap_memory')

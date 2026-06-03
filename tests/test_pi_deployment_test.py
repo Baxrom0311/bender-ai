@@ -194,7 +194,7 @@ class TestPiDeploymentTester:
         mock_assistant.process_text.return_value = "Salom!"
         mock_assistant.memory.get_recent_messages.return_value = [{"role": "user", "content": "test"}]
         
-        with patch('alisa.core.assistant.AlisaAssistant', return_value=mock_assistant):
+        with patch('alisa.core.assistant.BenderAssistant', return_value=mock_assistant):
             result = await tester.test_integration()
             
             assert result["status"] == "passed"
@@ -236,7 +236,8 @@ class TestPiDeploymentTester:
         tester.test_config_validation = AsyncMock(return_value={"status": "failed", "error": "Config error"})
         tester.test_llm_providers = AsyncMock(return_value={"status": "passed"})
         tester.test_audio_system = AsyncMock(return_value={"status": "warning", "warnings": ["Audio warning"]})
-        tester.test_voice_pipeline = AsyncMock(return_value={"status": "passed"})        tester.test_memory_management = AsyncMock(return_value={"status": "passed"})
+        tester.test_voice_pipeline = AsyncMock(return_value={"status": "passed"})
+        tester.test_memory_management = AsyncMock(return_value={"status": "passed"})
         tester.test_performance_benchmarks = AsyncMock(return_value={"status": "passed"})
         tester.test_integration = AsyncMock(return_value={"status": "passed"})
         

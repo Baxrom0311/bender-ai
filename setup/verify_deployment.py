@@ -228,9 +228,6 @@ def main():
         print(f"  {status} {message}")
         all_checks.append((status, message))
     print()
-        print(f"  {status} {message}")
-        all_checks.append((status, message))
-    print()
     
     print("🔧 Hardware-Specific Checks (Pi deployment only):")
     hardware_checks = check_hardware_requirements()

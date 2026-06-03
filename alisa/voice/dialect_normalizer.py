@@ -188,6 +188,14 @@ def post_process_stt(text: str) -> str:
     if not text:
         return ""
 
+    # Gemini ko'p satr qaytarsa — birinchi satrni ol
+    if "\n" in text:
+        lines = [l.strip() for l in text.split("\n") if l.strip()]
+        # Agar barcha satrlar bir xil bo'lsa — hallusinatsiya
+        if len(set(l.lower() for l in lines)) == 1:
+            return ""
+        text = lines[0]  # birinchi satrni ishlatamiz
+
     # Asosiy normalizatsiya
     result = normalize_dialect(text)
 

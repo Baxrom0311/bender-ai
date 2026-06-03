@@ -5,7 +5,7 @@ import time
 from unittest.mock import Mock, patch, AsyncMock
 import pytest
 
-from alisa.core.assistant import AlisaAssistant
+from alisa.core.assistant import BenderAssistant
 
 
 class TestAssistantResponseTime:
@@ -71,7 +71,7 @@ class TestAssistantResponseTime:
             # Mock temporary file
             mock_temp.return_value.__enter__.return_value.name = "/tmp/test_audio.wav"
             
-            assistant = AlisaAssistant()
+            assistant = BenderAssistant()
             
             # Measure time for wake word handling
             start_time = time.monotonic()

@@ -565,6 +565,15 @@ def record_until_silence(
 
     raw = b"".join(frames)
 
+    # Software gain: signal kuchsiz bo'lsa kuchaytirish (USB mic uchun)
+    samples = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
+    rms = np.sqrt(np.mean(samples ** 2))
+    if 0 < rms < 2000:  # target 4000 raw (~0.12 normalized)
+        gain = min(4000.0 / (rms + 1e-6), 30.0)  # max 30x
+        samples = np.clip(samples * gain, -32767, 32767)
+        raw = samples.astype(np.int16).tobytes()
+        logger.info("audio_gain_applied", rms_before=f"{rms:.0f}", gain=f"{gain:.1f}x")
+
     tmp = tempfile.NamedTemporaryFile(suffix=".wav", delete=False, dir="/dev/shm")
     tmp_path = tmp.name
     tmp.close()

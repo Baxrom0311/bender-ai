@@ -54,7 +54,7 @@ def test_get_context():
     
     context = memory.get_context()
     assert "Foydalanuvchi: What is AI?" in context
-    assert "Alisa: AI is artificial intelligence" in context
+    assert "Bender: AI is artificial intelligence" in context
     assert "Foydalanuvchi: Tell me more" in context
 
 

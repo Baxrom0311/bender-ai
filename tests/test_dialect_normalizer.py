@@ -86,6 +86,6 @@ class TestPostProcessSTT:
 class TestInitialPrompt:
     def test_returns_uzbek_text(self):
         prompt = get_initial_prompt_for_uzbek()
-        assert "Alisa" in prompt
+        assert "Bender" in prompt
         assert "Assalomu" in prompt
         assert len(prompt) > 50

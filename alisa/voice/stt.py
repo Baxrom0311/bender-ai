@@ -129,7 +129,8 @@ def _transcribe_gemini(wav_bytes: bytes) -> str:
                     {"text": (
                         "Ushbu audio yozuvdagi nutqni aniq matn shaklida yozing. "
                         "Faqat gaplarni qaytaring, hech qanday izoh yoki qo'shimcha yozmang. "
-                        "Til o'zbek, rus yoki ingliz bo'lishi mumkin."
+                        "Til o'zbek, rus yoki ingliz bo'lishi mumkin. "
+                        "Rus tilida bo'lsa, kirill alifbosida yozing."
                     )},
                     {"inlineData": {"mimeType": "audio/wav", "data": audio_b64}}
                 ]
@@ -143,11 +144,15 @@ def _transcribe_gemini(wav_bytes: bytes) -> str:
         )
         resp = httpx.post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}",
-            json=payload, timeout=5  # 5s — ovozli assistant uchun maksimum
+            json=payload, timeout=10  # 10s — Gemini STT uchun
         )
         if resp.status_code != 200:
             return ""
-        text = resp.json()["candidates"][0]["content"]["parts"][0]["text"].strip()
+        data = resp.json()
+        parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+        if not parts:
+            return ""
+        text = parts[0].get("text", "").strip()
         logger.info("stt_done", method="gemini", text_len=len(text))
         return text
     except Exception as e:
@@ -174,10 +179,17 @@ def transcribe(wav_bytes: bytes, wake_word_mode: bool = False) -> str:
             return post_process_stt(_transcribe_faster_whisper(wav_bytes, wake_word_mode=True))
         return post_process_stt(_transcribe_whisper_cpp(wav_bytes))
 
-    # engine="gemini" — faqat Gemini
+    # engine="gemini" — Gemini asosiy, Whisper zahira
+    _no_speech = {"nutq mavjud emas", "nutq aniqlanmadi", "no speech", "qo'ng'iroq", "jiringlash"}
     if engine == "gemini":
         result = _transcribe_gemini(wav_bytes)
-        return post_process_stt(result) if result else ""
+        if result and not any(p in result.lower() for p in _no_speech):
+            return post_process_stt(result)
+        # Gemini timeout/xato yoki nutq yo'q → Whisper zahira
+        logger.info("gemini_stt_fallback_to_whisper")
+        if FASTER_WHISPER_AVAILABLE:
+            return post_process_stt(_transcribe_faster_whisper(wav_bytes))
+        return ""
 
     # engine="whisper" — faqat lokal
     if engine == "whisper":
@@ -261,7 +273,7 @@ def _transcribe_faster_whisper(wav_bytes: bytes, wake_word_mode: bool = False) -
                 beam_size=cfg.get("beam_size", 1),
                 best_of=cfg.get("best_of", 1),
                 temperature=0.0,
-                initial_prompt=cfg.get("initial_prompt", None) or get_initial_prompt_for_uzbek(),
+                initial_prompt=cfg.get("initial_prompt", None) or None,
                 vad_filter=False,
                 condition_on_previous_text=False,
                 no_speech_threshold=cfg.get("no_speech_threshold", 0.7),
