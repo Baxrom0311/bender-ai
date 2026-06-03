@@ -66,10 +66,9 @@ _TTS_VOICES  = {
 }
 
 _SYSTEM_PROMPT = (
-    "Sen Bender — aqlli yordamchisan. "
-    "Har qanday savolga javob ber: bilim, hisob, tarjima, maslahat, suhbat. "
+    "Sen Bender — ovozli yordamchisan. "
     "Foydalanuvchi qaysi tilda gapirsa, shu tilda javob ber. "
-    "Javob 1-2 gap, qisqa va aniq."
+    "MUHIM: Javob maksimum 2 gap. Qisqa, aniq, ortiqcha so'zsiz."
 )
 
 logger = structlog.get_logger()
@@ -199,8 +198,8 @@ async def llm_stream(prompt: str, system: str = _SYSTEM_PROMPT):
         "contents":          [{"parts": [{"text": prompt}], "role": "user"}],
         "systemInstruction": {"parts": [{"text": system}]},
         "generationConfig":  {
-            "maxOutputTokens": 200,
-            "temperature":     0.4,
+            "maxOutputTokens": 80,
+            "temperature":     0.3,
             "thinkingConfig":  {"thinkingBudget": 0},
         },
     }
@@ -373,27 +372,16 @@ def record_until_silence(
 # ── LLM + TTS pipeline: sentence streaming ───────────────────────────────────
 
 _SENT_RE = re.compile(r'(?<=[.!?…])\s+')
-_MEMORY: list[dict] = []   # [{role, content}]
-_MAX_MEM = 6               # oxirgi N xabar
 
 
 async def respond(text: str):
-    """STT matni → LLM stream → sentence-by-sentence TTS stream."""
+    """STT matni → LLM stream → sentence-by-sentence TTS stream.
+
+    Har savol mustaqil — context yo'q, shu tufayli javob har doim qisqa va tez.
+    """
     lang = _detect_lang(text)
-
-    # Xotirani yangilash
-    _MEMORY.append({"role": "user", "content": text})
-    if len(_MEMORY) > _MAX_MEM:
-        _MEMORY.pop(0)
-
-    # Context qurish
-    ctx_parts = [f"{'Foydalanuvchi' if m['role']=='user' else 'Bender'}: {m['content']}"
-                 for m in _MEMORY[:-1]]
-    prompt = "\n".join(ctx_parts + [f"Foydalanuvchi: {text}"]) if ctx_parts else text
-
     t0 = time.monotonic()
     buf = ""
-    full = ""
     first_audio = True
 
     async def _play(sentence: str):
@@ -401,14 +389,13 @@ async def respond(text: str):
         if first_audio:
             logger.info("first_audio_ms", ms=int((time.monotonic() - t0) * 1000))
             first_audio = False
-            await _play_beep_async()   # ← javobdan oldin ding
+            await _play_beep_async()
         await tts_stream(sentence, lang)
 
     play_task: asyncio.Task | None = None
 
-    async for chunk in llm_stream(prompt):
-        buf  += chunk
-        full += chunk
+    async for chunk in llm_stream(text):
+        buf += chunk
 
         parts = _SENT_RE.split(buf)
         if len(parts) > 1:
@@ -420,7 +407,6 @@ async def respond(text: str):
                     play_task = asyncio.create_task(_play(sent))
             buf = parts[-1]
 
-    # Qolgan matn
     if buf.strip():
         if play_task:
             await play_task
@@ -428,11 +414,6 @@ async def respond(text: str):
 
     if play_task:
         await play_task
-
-    full = re.sub(r"^(Bender|Alisa|Assistant)\s*:\s*", "", full, flags=re.I).strip()
-    _MEMORY.append({"role": "assistant", "content": full})
-    if len(_MEMORY) > _MAX_MEM:
-        _MEMORY.pop(0)
 
     logger.info("turn_done", total_ms=int((time.monotonic() - t0) * 1000))
 
