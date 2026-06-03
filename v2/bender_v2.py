@@ -20,7 +20,9 @@ import asyncio
 import base64
 import io
 import json
+import os
 import re
+import select
 import subprocess
 import sys
 import time
@@ -424,6 +426,15 @@ async def respond(text: str):
 
 # ── Button trigger ────────────────────────────────────────────────────────────
 
+def _drain_stdin():
+    """Stdin bufferida qolgan barcha ma'lumotni tozalash."""
+    try:
+        while select.select([sys.stdin], [], [], 0.0)[0]:
+            os.read(sys.stdin.fileno(), 4096)
+    except Exception:
+        pass
+
+
 async def _keyboard_trigger():
     """Enter bosing → trigger. 'q' + Enter → chiqish."""
     print("\n  ╔══════════════════════════════════╗")
@@ -432,8 +443,10 @@ async def _keyboard_trigger():
     print("  ╚══════════════════════════════════╝\n")
 
     while True:
+        # Oldingi interaksiyadan qolgan bufferni tozalash
+        _drain_stdin()
         try:
-            line = await asyncio.to_thread(sys.stdin.readline)
+            line = await asyncio.to_thread(input, "  [Enter] > ")
         except (EOFError, KeyboardInterrupt):
             break
         stripped = line.strip().lower()
