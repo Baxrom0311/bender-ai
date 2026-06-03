@@ -38,9 +38,15 @@ import yaml
 
 # Display (ixtiyoriy — ulanmasa ishlayveradi)
 try:
-    from v2.display import OLEDDisplay
+    _v2_dir = str(Path(__file__).parent)
+    if _v2_dir not in __import__('sys').path:
+        __import__('sys').path.insert(0, _v2_dir)
+    from display import OLEDDisplay
     _DISPLAY: OLEDDisplay | None = OLEDDisplay()
-except Exception:
+    if not _DISPLAY._ok:
+        _DISPLAY = None
+except Exception as _disp_err:
+    print(f"[display] yuklanmadi: {_disp_err}")
     _DISPLAY = None
 
 ROOT    = Path(__file__).parent.parent
