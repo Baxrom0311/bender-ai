@@ -23,10 +23,7 @@ import json
 import re
 import subprocess
 import sys
-import tempfile
-import termios
 import time
-import tty
 import wave
 from pathlib import Path
 
@@ -94,14 +91,21 @@ def _detect_lang(text: str) -> str:
 
 # ── STT — Gemini API ──────────────────────────────────────────────────────────
 
+# STT uchun prompt matnini qaytarib yuborilganda filtrlaymiz
+_STT_PROMPT_MARKERS = (
+    "audio yozuvdagi", "matn shaklida yozing", "transcribe",
+    "faqat gaplarni", "hech qanday izoh", "bo'sh matn qoldiring",
+)
 _STT_GARBAGE = {
     "thank you", "bye", "bye bye", "you", "the", "a",
     "[blank_audio]", "[silence]", "[music]", "...", ". . .",
     "э", "эм", "ну", "м", "мм", "хм", "uh", "um", "ah", "hmm",
+    "nutq", "nutq yo'q", "audio", "bo'sh",
 }
 _STT_GARBAGE_PHRASES = (
     "thank you for watching", "thank you for listening",
     "thanks for watching", "like and subscribe",
+    "audio faylda nutq", "audio da nutq yo'q",
 )
 
 
@@ -115,6 +119,9 @@ def _clean_stt(text: str) -> str:
     if tl in _STT_GARBAGE:
         return ""
     if any(tl.startswith(p) for p in _STT_GARBAGE_PHRASES):
+        return ""
+    # Prompt matnini qaytarib yuborilishini bloklash
+    if any(marker in tl for marker in _STT_PROMPT_MARKERS):
         return ""
     if not re.search(r"[a-zA-Zа-яА-Яa-zA-ZўқғҳÀ-ÿ]", t):
         return ""
@@ -131,9 +138,9 @@ async def stt(wav_bytes: bytes) -> str:
         "contents": [{
             "parts": [
                 {"text": (
-                    "Ushbu audio yozuvdagi nutqni aniq matn shaklida yozing. "
-                    "Faqat gaplarni qaytaring, hech qanday izoh yozmang. "
-                    "Til o'zbek, rus yoki ingliz bo'lishi mumkin."
+                    "Listen to this audio. Return ONLY the spoken words as text. "
+                    "If no speech: return empty string. "
+                    "Language may be Uzbek, Russian or English. No explanations."
                 )},
                 {"inlineData": {"mimeType": "audio/wav", "data": audio_b64}},
             ]
@@ -147,9 +154,23 @@ async def stt(wav_bytes: bytes) -> str:
             json=payload,
         )
         resp.raise_for_status()
+
     data = resp.json()
-    text = data["candidates"][0]["content"]["parts"][0].get("text", "").strip()
-    logger.info("stt_done", ms=int((time.monotonic() - t0) * 1000), text=text[:50])
+    # Robust parsing — response tuzilishi har doim bir xil emas
+    try:
+        candidates = data.get("candidates", [])
+        if not candidates:
+            return ""
+        content = candidates[0].get("content", {})
+        parts = content.get("parts", [])
+        if not parts:
+            return ""
+        text = parts[0].get("text", "").strip()
+    except (KeyError, IndexError, TypeError):
+        logger.warning("stt_parse_error", raw=str(data)[:200])
+        return ""
+
+    logger.info("stt_done", ms=int((time.monotonic() - t0) * 1000), text=text[:60])
     return _clean_stt(text)
 
 
@@ -404,42 +425,22 @@ async def respond(text: str):
 # ── Button trigger ────────────────────────────────────────────────────────────
 
 async def _keyboard_trigger():
-    """Press Space or Enter to activate, or 'q' to quit."""
-    loop = asyncio.get_event_loop()
-
-    fd = sys.stdin.fileno()
-    old_settings = termios.tcgetattr(fd)
-    tty.setraw(fd)
-
+    """Enter bosing → trigger. 'q' + Enter → chiqish."""
     print("\n  ╔══════════════════════════════════╗")
-    print("  ║  Space / Enter → gapiring        ║")
-    print("  ║  q             → chiqish         ║")
+    print("  ║  Enter → gapiring                ║")
+    print("  ║  q + Enter → chiqish             ║")
     print("  ╚══════════════════════════════════╝\n")
 
-    try:
-        while True:
-            future: asyncio.Future = loop.create_future()
-
-            def _on_key():
-                try:
-                    ch = sys.stdin.read(1)
-                    if not future.done():
-                        future.set_result(ch)
-                except Exception:
-                    pass
-
-            loop.add_reader(fd, _on_key)
-            ch = await future
-            loop.remove_reader(fd)
-
-            if ch in ("q", "\x03"):  # q yoki Ctrl+C
-                print("\nChiqilmoqda...")
-                break
-
-            if ch in (" ", "\r", "\n"):
-                yield  # trigger
-    finally:
-        termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+    while True:
+        try:
+            line = await asyncio.to_thread(sys.stdin.readline)
+        except (EOFError, KeyboardInterrupt):
+            break
+        stripped = line.strip().lower()
+        if stripped in ("q", "quit", "exit", "chiq"):
+            print("Chiqilmoqda...")
+            break
+        yield  # har qanday Enter trigger
 
 
 # ── Ding beep ─────────────────────────────────────────────────────────────────
@@ -468,7 +469,7 @@ async def main():
     print(f"  Speaker      : {_ALSA_OUTPUT}")
 
     async for _ in _keyboard_trigger():
-        print("  ● Tinglayapman...", end="", flush=True)
+        print("  ● Tinglayapman...", end=" ", flush=True)
         _play_beep()
 
         t_rec = time.monotonic()
