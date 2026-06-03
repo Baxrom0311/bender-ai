@@ -67,27 +67,54 @@ _TTS_VOICES  = {
 }
 
 _SYSTEM_PROMPT = (
-    "Sen Bender — ovozli yordamchisan. "
-    "Foydalanuvchi qaysi tilda gapirsa, shu tilda javob ber. "
-    "MUHIM: Javob maksimum 2 gap. Qisqa, aniq, ortiqcha so'zsiz."
+    "You are Bender, a voice assistant. Strict rules:\n"
+    "1. Respond ONLY in the same language as the user's message. Never mix languages.\n"
+    "2. Maximum 2 short sentences. No lists, no headers.\n"
+    "3. If the input is unclear or garbled, ask to repeat — in the SAME language "
+    "(e.g. 'Повторите, пожалуйста.' or 'Qaytadan ayting.' or 'Please repeat.').\n"
+    "4. Never respond in Uzbek if the question is in Russian or English."
 )
 
 logger = structlog.get_logger()
 
 # ── Language detection ────────────────────────────────────────────────────────
 
-_CYR  = re.compile(r'[а-яёА-ЯЁ]')
-_LAT  = re.compile(r'[a-zA-Z]')
-_UZB  = re.compile(r"\b(nima|qanday|nech|men|sen|bu|va|ham|uchun|bilan|kerak|yo'q|bor|qil|ber|ayt)\b", re.I)
+_CYR = re.compile(r'[а-яёА-ЯЁ]')
+_LAT = re.compile(r'[a-zA-Z]')
+_UZB = re.compile(
+    r"\b(nima|qanday|nech|men|sen|bu|va|ham|uchun|bilan|kerak|bor|qil|ayt"
+    r"|salom|rahmat|yaxshi|qani|nega|qayer|qachon|hozir|bugun|ertaga|kecha"
+    r"|haqida|haqinda|aytib|ber|bersin|qiling|qil|ko'r|ko'ring"
+    r"|o'zbek|o'zbekiston|assalomu|xayr|nega|lekin|yoki|agar"
+    r"|yaxshimi|kerakmi|bormi|yo'qmi|qilaman|qilamiz)\b", re.I
+)
+_ENG = re.compile(
+    r"\b(the|is|are|was|were|it|this|that|what|how|why|when|where|who"
+    r"|i'm|you're|he's|she's|we're|they're|i|you|he|she|we|they"
+    r"|and|or|but|for|with|about|from|have|has|had"
+    r"|will|would|can|could|should|may|might"
+    r"|good|bad|yes|no|tell|say|please|thank|hello|hi|okay|ok"
+    r"|describe|explain|compare|which|best|better|worse)\b", re.I
+)
 
 
 def _detect_lang(text: str) -> str:
+    """Til aniqlash: ru / en / uz."""
     cyr = len(_CYR.findall(text))
     lat = len(_LAT.findall(text))
-    if cyr > lat * 1.5:
+
+    # Asosan kirillcha → rus
+    if cyr > max(lat * 0.5, 2):
         return "ru"
-    if _UZB.search(text) or (lat > cyr):
+
+    uzb_hits = len(_UZB.findall(text))
+    eng_hits = len(_ENG.findall(text))
+
+    if uzb_hits >= 1 and uzb_hits >= eng_hits:
         return "uz"
+    if eng_hits >= 2:
+        return "en"
+    # Default: o'zbek assistent bo'lgani uchun
     return "uz"
 
 
@@ -258,7 +285,6 @@ async def tts_stream(text: str, lang: str = "uz"):
     voice, pitch, rate = _TTS_VOICES.get(lang, _TTS_VOICES["uz"])
     comm = edge_tts.Communicate(text, voice, pitch=pitch, rate=rate)
 
-    # ffmpeg: stdin=MP3 stream → stdout=raw PCM s16le 16kHz
     ff = subprocess.Popen(
         ["ffmpeg", "-loglevel", "quiet", "-i", "pipe:0",
          "-f", "s16le", "-ar", str(_SAMPLE_RATE), "-ac", "1", "pipe:1"],
@@ -266,7 +292,6 @@ async def tts_stream(text: str, lang: str = "uz"):
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
     )
-    # aplay: stdin=PCM → speaker
     ap = subprocess.Popen(
         ["aplay", "-D", _ALSA_OUTPUT, "-f", "S16_LE",
          "-r", str(_SAMPLE_RATE), "-c", "1", "-"],
@@ -274,7 +299,55 @@ async def tts_stream(text: str, lang: str = "uz"):
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    ff.stdout.close()  # ap owns the read end
+    ff.stdout.close()
+    _current_aplay = ap
+
+    try:
+        async for chunk in comm.stream():
+            if chunk["type"] == "audio":
+                try:
+                    ff.stdin.write(chunk["data"])
+                except BrokenPipeError:
+                    break
+    finally:
+        try:
+            ff.stdin.close()
+        except Exception:
+            pass
+        await asyncio.to_thread(ff.wait, timeout=5)
+        await asyncio.to_thread(ap.wait, timeout=10)
+        _current_aplay = None
+
+
+async def tts_stream_full(text: str, lang: str = "uz"):
+    """To'liq matnni BITTA ffmpeg/aplay orqali o'tkazish (gap boshiga overhead yo'q).
+
+    Bir nechta gapdan iborat uzoq javoblar uchun tez ishlaydi.
+    """
+    global _current_aplay
+
+    text = text.strip()
+    if not text:
+        return
+
+    voice, pitch, rate = _TTS_VOICES.get(lang, _TTS_VOICES["uz"])
+    comm = edge_tts.Communicate(text, voice, pitch=pitch, rate=rate)
+
+    ff = subprocess.Popen(
+        ["ffmpeg", "-loglevel", "quiet", "-i", "pipe:0",
+         "-f", "s16le", "-ar", str(_SAMPLE_RATE), "-ac", "1", "pipe:1"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    )
+    ap = subprocess.Popen(
+        ["aplay", "-D", _ALSA_OUTPUT, "-f", "S16_LE",
+         "-r", str(_SAMPLE_RATE), "-c", "1", "-"],
+        stdin=ff.stdout,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    ff.stdout.close()
     _current_aplay = ap
 
     try:
@@ -366,45 +439,30 @@ _SENT_RE = re.compile(r'(?<=[.!?…])\s+')
 
 
 async def respond(text: str):
-    """STT matni → LLM stream → sentence-by-sentence TTS stream.
+    """STT matni → LLM stream → to'liq javob TTS.
 
-    Har savol mustaqil — context yo'q, shu tufayli javob har doim qisqa va tez.
+    LLM stream bilan barcha javobni yig'ib, ding signal bilan BITTA tts_stream_full
+    chaqiramiz — shunda rus javobida rus ovozi, o'zbek javobida o'zbek ovozi ishlaydi
+    va ffmpeg/aplay bir marta ochiladi (har gap uchun emas).
     """
-    lang = _detect_lang(text)
     t0 = time.monotonic()
-    buf = ""
-    first_audio = True
-
-    async def _play(sentence: str):
-        nonlocal first_audio
-        if first_audio:
-            logger.info("first_audio_ms", ms=int((time.monotonic() - t0) * 1000))
-            first_audio = False
-            await _play_beep_async()
-        await tts_stream(sentence, lang)
-
-    play_task: asyncio.Task | None = None
+    full = ""
 
     async for chunk in llm_stream(text):
-        buf += chunk
+        full += chunk
 
-        parts = _SENT_RE.split(buf)
-        if len(parts) > 1:
-            for sent in parts[:-1]:
-                sent = sent.strip()
-                if sent and len(sent.split()) >= 2:
-                    if play_task:
-                        await play_task
-                    play_task = asyncio.create_task(_play(sent))
-            buf = parts[-1]
+    full = re.sub(r"^(Bender|Alisa|Assistant)\s*:\s*", "", full, flags=re.I).strip()
 
-    if buf.strip():
-        if play_task:
-            await play_task
-        play_task = asyncio.create_task(_play(buf.strip()))
+    if not full:
+        return
 
-    if play_task:
-        await play_task
+    logger.info("llm_done_ms", ms=int((time.monotonic() - t0) * 1000), text=full[:60])
+
+    # LLM javobining TILINI aniqlaymiz — bu TTS ovozini belgilaydi
+    resp_lang = _detect_lang(full)
+
+    await _play_beep_async()
+    await tts_stream_full(full, resp_lang)
 
     logger.info("turn_done", total_ms=int((time.monotonic() - t0) * 1000))
 
