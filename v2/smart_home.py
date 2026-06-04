@@ -229,6 +229,7 @@ _RE_DOOR_CLOSE = _re.compile(
 
 _RE_SENSOR = _re.compile(
     r"harorat\w*|namlik\w*|temperatura\w*|issiqlik\w*"        # uz
+    r"|havo\s*(qanday|necha|qancha|daraja|issiq|sovuq)?"      # uz: "havo qanday"
     r"|температур\w*|влажност\w*|климат\w*"                  # ru
     r"|temperature\w*|humidity\w*|\btemp\b|heat\w*",          # en
     _re.I)
