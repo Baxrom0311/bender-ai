@@ -523,32 +523,35 @@ async def record_ptt() -> bytes:
     t = threading.Thread(target=_record_thread, daemon=True)
     t.start()
 
-    # Web dan to'xtatish signalingini tozalash
+    # Web stop signalini tozalash
     if _ss:
         _ss.stop_recording.clear()
 
+    # Web stop eventini kuzatuvchi
+    loop = asyncio.get_event_loop()
+    web_stop_ev = asyncio.Event()
+    def _watch_web_stop():
+        if _ss:
+            _ss.stop_recording.wait()
+            loop.call_soon_threadsafe(web_stop_ev.set)
+    threading.Thread(target=_watch_web_stop, daemon=True).start()
+
     try:
-        if _BUTTON and _BUTTON.is_pressed:
-            await asyncio.to_thread(_BUTTON.wait_for_release)
+        if _BUTTON:
+            # Knopka rejimi: 2-chi bos = to'xtatish (is_pressed tekshirilmaydi)
+            print("  🎤 Gapiring... [knopka = to'xtat]", flush=True)
+            _BTN_EVENT.clear()
+            btn_task  = asyncio.create_task(asyncio.to_thread(_BTN_EVENT.wait))
+            web_task  = asyncio.create_task(web_stop_ev.wait())
+            await asyncio.wait([btn_task, web_task], return_when=asyncio.FIRST_COMPLETED)
+            btn_task.cancel(); web_task.cancel()
         else:
-            # Enter yoki web stop — qaysi biri avval
-            loop = asyncio.get_event_loop()
-            web_ev = asyncio.Event()
-
-            def _watch_web_stop():
-                if _ss:
-                    _ss.stop_recording.wait()
-                    loop.call_soon_threadsafe(web_ev.set)
-
-            threading.Thread(target=_watch_web_stop, daemon=True).start()
-
+            # Klaviatura yoki web rejimi
             stdin_task = asyncio.create_task(
                 asyncio.to_thread(input, "  🎤 Gapiring... [Enter = to'xtat] "))
-            web_task = asyncio.create_task(web_ev.wait())
-            done, pending = await asyncio.wait(
-                [stdin_task, web_task], return_when=asyncio.FIRST_COMPLETED)
-            for t in pending:
-                t.cancel()
+            web_task = asyncio.create_task(web_stop_ev.wait())
+            await asyncio.wait([stdin_task, web_task], return_when=asyncio.FIRST_COMPLETED)
+            stdin_task.cancel(); web_task.cancel()
     finally:
         stop_flag.set()
         proc.terminate()

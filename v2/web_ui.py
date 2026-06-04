@@ -254,22 +254,25 @@ function applyState(d){
 // WebSocket
 function connectWS(){
   const ws = new WebSocket('ws://'+location.host+'/ws');
+  ws.onopen  = () => { wsConnected=true; };
   ws.onmessage = e => {
     try{ applyState(JSON.parse(e.data)); }catch(ex){}
   };
-  ws.onclose = () => setTimeout(connectWS, 2000);
+  ws.onclose = () => { wsConnected=false; setTimeout(connectWS, 2000); };
+  ws.onerror = () => { wsConnected=false; };
 }
 connectWS();
 
-// Fallback polling agar WS ishlamasa
+// Fallback polling — faqat WS uzilganda ishlaydi
+let wsConnected = false;
 async function pollStatus(){
+  if(wsConnected) return;
   try{
     const r = await fetch('/api/status');
-    const d = await r.json();
-    applyState(d);
+    applyState(await r.json());
   }catch(e){}
 }
-setInterval(pollStatus, 5000);
+setInterval(pollStatus, 4000);
 pollStatus();
 </script>
 </body>
@@ -388,7 +391,9 @@ def create_app() -> web.Application:
 
 
 async def start_web(host: str = "0.0.0.0", port: int = WEB_PORT):
-    import socket
+    import socket, logging
+    # Access log loglarini o'chirish
+    logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
     app = create_app()
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
