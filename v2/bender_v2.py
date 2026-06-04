@@ -613,10 +613,10 @@ async def record_ptt() -> bytes:
         stop_flag.set()
         proc.terminate()
         try:
-            proc.wait(timeout=2)
+            await asyncio.to_thread(lambda: proc.wait(timeout=2))
         except subprocess.TimeoutExpired:
             proc.kill()
-        rec_thread.join(timeout=3)
+        await asyncio.to_thread(lambda: rec_thread.join(timeout=3))
 
     return _pcm_to_wav(frames)
 
@@ -1059,7 +1059,7 @@ async def main():
         # Yozish boshlanadi
         print("  ● Yozilmoqda...", flush=True)
         _disp_state("listening")
-        _play_beep()
+        await _play_beep_async()
 
         t_rec = time.monotonic()
         audio = await record_ptt()
@@ -1116,7 +1116,8 @@ async def main():
         elif smart_cmd := parse_smart_home_cmd(text):
             print(f"  🏠 Smart home: {smart_cmd}")
             _disp_state("thinking")
-            reply = execute_smart_cmd(smart_cmd)
+            # execute_smart_cmd ichida time.sleep(1.5) bor — thread da bajariamiz
+            reply = await asyncio.to_thread(execute_smart_cmd, smart_cmd)
             print(f"  Bender: {reply}")
             await _play_beep_async()
             await tts_stream_full(reply, _detect_lang(reply))
