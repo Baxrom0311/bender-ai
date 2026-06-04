@@ -776,63 +776,43 @@ def _drain_stdin():
         pass
 
 
-_CMD_QUIT  = {"q", "quit", "chiq", "exit"}
-_CMD_STOP  = {"s", "stop", "to'xtat", "toxtat"}   # musiqa to'xtatish shortcut
+def _music_is_playing() -> bool:
+    return _MUSIC_APLAY is not None and _MUSIC_APLAY.poll() is None
+
+
+async def _wait_button_press():
+    """GPIO knopka bosilguncha kutadi (asyncio-friendly)."""
+    loop = asyncio.get_event_loop()
+    ev = asyncio.Event()
+    _BUTTON.when_pressed = lambda: loop.call_soon_threadsafe(ev.set)
+    await ev.wait()
 
 
 async def _wait_start() -> str:
-    """Knopka yoki Enter → 'go' | s+Enter → 'stop' | q+Enter → 'quit'."""
+    """Knopka yoki Enter bosilguncha kutadi.
+    Qaytaradi: 'go' (yozish boshlash) | 'stop_music' (qo'shiqni o'chir).
+    Dastur chiqmaydi — to'xtash faqat Ctrl+C bilan.
+    """
     if _BUTTON:
-        # Knopka rejimi: bosilguncha kutadi, klaviatura ham qabul qilinadi
-        loop = asyncio.get_event_loop()
-        go_event = asyncio.Event()
-
-        def _on_press():
-            loop.call_soon_threadsafe(go_event.set)
-
-        _BUTTON.when_pressed = _on_press
-        print("\n  [● knopka = gapirish | s+Enter = to'xtat | q+Enter = chiqish] ",
+        print("\n  [● knopka: qo'shiq bo'lsa→o'chir | bo'lmasa→gapirish] ",
               end="", flush=True)
-
-        # Knopka yoki stdin — qaysi avval bo'lsa
-        btn_task   = asyncio.create_task(go_event.wait())
-        stdin_task = asyncio.create_task(
-            asyncio.to_thread(sys.stdin.readline)
-        )
-        done, pending = await asyncio.wait(
-            [btn_task, stdin_task], return_when=asyncio.FIRST_COMPLETED
-        )
-        for t in pending:
-            t.cancel()
-
-        if btn_task in done:
-            return "go"
-        # Klaviatura
-        line = ""
-        try:
-            line = stdin_task.result()
-        except Exception:
-            pass
-        cmd = line.strip().lower()
-        if cmd in _CMD_QUIT:
-            return "quit"
-        if cmd in _CMD_STOP:
-            return "stop"
+        await _wait_button_press()
+        # Bosib turganda qo'shiq o'chiradiMI?
+        if _music_is_playing():
+            return "stop_music"
         return "go"
     else:
-        # Klaviatura rejimi (knopka yo'q)
+        # Klaviatura rejimi
         _drain_stdin()
         try:
             line = await asyncio.to_thread(
-                input, "\n  [Enter = gapirish | s = to'xtat | q = chiqish] > "
+                input, "\n  [Enter = gapirish | s = to'xtat] > "
             )
         except (EOFError, KeyboardInterrupt):
-            return "quit"
+            raise
         cmd = line.strip().lower()
-        if cmd in _CMD_QUIT:
-            return "quit"
-        if cmd in _CMD_STOP:
-            return "stop"
+        if cmd in {"s", "stop", "to'xtat", "toxtat"}:
+            return "stop_music"
         return "go"
 
 
@@ -872,32 +852,32 @@ async def main():
     _disp_state("idle")
 
     if _BUTTON:
-        print("\n  ╔════════════════════════════════════════╗")
-        print("  ║  ● KNOPKA bosib turing → gapirish     ║")
-        print("  ║  ● qo'yib yuboring    → yuborish      ║")
-        print(f"  ║  GPIO {BUTTON_GPIO_PIN} (pin 11) → GND (pin 9)  ║")
-        print("  ║  s + Enter → musiqa to'xtatish        ║")
-        print("  ║  q + Enter → chiqish                  ║")
-        print("  ╚════════════════════════════════════════╝")
+        print("\n  ╔═════════════════════════════════════════════╗")
+        print("  ║  Qo'shiq o'ynayotganda:                     ║")
+        print("  ║    ● knopka bir marta  → qo'shiqni o'chir   ║")
+        print("  ║  Qo'shiq yo'q:                              ║")
+        print("  ║    ● bosib turing      → gapirish           ║")
+        print("  ║    ● qo'yib yuboring  → yuborish            ║")
+        print(f"  ║  GPIO{BUTTON_GPIO_PIN}(pin11)→GND(pin9) | Ctrl+C=stop ║")
+        print("  ╚═════════════════════════════════════════════╝")
     else:
-        print("\n  ╔════════════════════════════════════════╗")
-        print("  ║  Enter       → gapirish               ║")
-        print("  ║  Enter (stop)→ to'xtatish va yuborish ║")
-        print("  ║  s + Enter   → musiqa to'xtatish      ║")
-        print("  ║  q + Enter   → chiqish                ║")
-        print("  ╚════════════════════════════════════════╝")
+        print("\n  ╔═════════════════════════════════════════════╗")
+        print("  ║  Enter       → gapirish                     ║")
+        print("  ║  Enter (stop)→ to'xtatish va yuborish       ║")
+        print("  ║  s + Enter   → musiqa to'xtatish            ║")
+        print("  ╚═════════════════════════════════════════════╝")
 
     while True:
-        action = await _wait_start()
-
-        if action == "quit":
+        try:
+            action = await _wait_start()
+        except (KeyboardInterrupt, EOFError):
             stop_music()
-            print("Chiqilmoqda...")
+            print("\nCtrl+C — to'xtatildi.")
             break
 
-        if action == "stop":
+        if action == "stop_music":
             stop_music()
-            print("  🎵 Musiqa to'xtatildi.\n")
+            print("  ♪ Musiqa to'xtatildi.\n")
             continue
 
         # Yozish boshlanadi
