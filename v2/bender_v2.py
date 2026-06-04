@@ -402,22 +402,40 @@ async def llm_stream(prompt: str, system: str = _SYSTEM_PROMPT):
         },
     }
     url = f"{_BASE}/models/{_gemini_model}:streamGenerateContent?key={_gemini_key}&alt=sse"
-    async with httpx.AsyncClient(timeout=httpx.Timeout(connect=5, read=15, write=5, pool=5)) as client:
-        async with client.stream("POST", url, json=payload) as resp:
-            resp.raise_for_status()
-            async for line in resp.aiter_lines():
-                if not line.startswith("data: "):
-                    continue
-                raw = line[6:].strip()
-                if not raw or raw == "[DONE]":
-                    continue
-                try:
-                    d = json.loads(raw)
-                    text = d["candidates"][0]["content"]["parts"][0].get("text", "")
-                    if text:
-                        yield text
-                except (KeyError, IndexError, json.JSONDecodeError):
-                    continue
+    last_err = None
+    for attempt in range(3):
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(connect=5, read=15, write=5, pool=5)) as client:
+                async with client.stream("POST", url, json=payload) as resp:
+                    resp.raise_for_status()
+                    async for line in resp.aiter_lines():
+                        if not line.startswith("data: "):
+                            continue
+                        raw = line[6:].strip()
+                        if not raw or raw == "[DONE]":
+                            continue
+                        try:
+                            d = json.loads(raw)
+                            text = d["candidates"][0]["content"]["parts"][0].get("text", "")
+                            if text:
+                                yield text
+                        except (KeyError, IndexError, json.JSONDecodeError):
+                            continue
+            return  # muvaffaqiyatli tugadi
+        except httpx.HTTPStatusError as e:
+            last_err = e
+            if e.response.status_code in (503, 429) and attempt < 2:
+                await asyncio.sleep(1.5)
+                continue
+            raise
+        except Exception as e:
+            last_err = e
+            if attempt < 2:
+                await asyncio.sleep(1.0)
+                continue
+            raise
+    if last_err:
+        raise last_err
 
 
 # ── TTS — edge-tts streaming → ffmpeg pipe → aplay ───────────────────────────
@@ -1233,8 +1251,15 @@ async def main():
             else:
                 print("  Bender: ", end="", flush=True)
                 _disp_state("thinking")
-                await respond(text)
-                if _ss: await _ss.broadcast({"last_response": _ss.state.get("last_response",""), "status": "idle"})
+                try:
+                    await respond(text)
+                    if _ss: await _ss.broadcast({"last_response": _ss.state.get("last_response",""), "status": "idle"})
+                except Exception as _e:
+                    lang2 = _detect_lang(text)
+                    _err = {"uz": "Kechirasiz, xatolik yuz berdi.", "ru": "Извините, произошла ошибка.", "en": "Sorry, an error occurred."}.get(lang2, "Kechirasiz, xatolik yuz berdi.")
+                    logger.warning("respond_error", err=str(_e)[:80])
+                    await _play_beep_async()
+                    await tts_stream_full(_err, lang2)
             _disp_state("idle")
 
         print()
