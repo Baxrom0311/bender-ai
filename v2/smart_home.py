@@ -235,11 +235,12 @@ _RE_SENSOR = _re.compile(
 
 # Smart home buyruqmi degan savol uchun — kamida bitta qurilma yoki harakat so'zi bo'lishi kerak
 _RE_DEVICE_KW = _re.compile(
-    r"chiroq\w*|lampa\w*|lamba\w*|led\b|svet\w*|свет\w*|лампоч\w*|lamp\w*|light\w*"  # chiroq/lampa/lamba
-    r"|eshik\w*|дверь|двер\w*|door\w*"                               # eshik
-    r"|shkaf\w*|шкаф\w*|cabinet\w*"                                  # shkaf
-    r"|pianina\w*|пианин\w*|piano\w*"                                # pianina
-    r"|past\w*|нижн\w*|bottom|floor",                                # past/nижний
+    r"chiroq\w*|chirog\w*|choq\w*|chirok\w*|chok\w*"                 # chiroq (STT xatolari: choq/chok)
+    r"|lampa\w*|lamba\w*|led\b|svet\w*|свет\w*|лампоч\w*|lamp\w*|light\w*"
+    r"|eshik\w*|дверь|двер\w*|door\w*"
+    r"|shkaf\w*|шкаф\w*|cabinet\w*"
+    r"|pianina\w*|пианин\w*|piano\w*"
+    r"|past\w*|нижн\w*|bottom|floor",
     _re.I)
 
 

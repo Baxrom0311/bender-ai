@@ -670,11 +670,12 @@ async def play_youtube(query: str):
 
     logger.info("music_pipeline_started", query=query)
 
-    # Background da yt-dlp xatolarini kuzat
+    # Background da yt-dlp HAQIQIY xatolarini kuzat (WARNING/ERROR qatorlar)
     def _watch_ytdlp():
-        err = _MUSIC_YTDLP.stderr.read().decode("utf-8", errors="ignore").strip()
-        if err:
-            logger.warning("ytdlp_error", msg=err[:200])
+        for line in _MUSIC_YTDLP.stderr:
+            line = line.decode("utf-8", errors="ignore").strip()
+            if line and any(x in line for x in ("ERROR", "error", "Unable", "Failed")):
+                logger.warning("ytdlp_error", msg=line[:120])
     threading.Thread(target=_watch_ytdlp, daemon=True).start()
 
 
