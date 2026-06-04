@@ -64,6 +64,10 @@ _LOG_FILE = _LOG_DIR / "bender_v2.log"
 _root_log = logging.getLogger()
 _root_log.setLevel(logging.INFO)
 
+# httpx va huma debug loglarini o'chirish
+for _noisy in ("httpx", "httpcore", "hpack", "urllib3"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
+
 # Console handler (rangli, structlog default)
 _sh = logging.StreamHandler(sys.stderr)
 _sh.setFormatter(logging.Formatter("%(message)s"))
@@ -629,10 +633,13 @@ _TZ_TSH = timezone(timedelta(hours=5))   # Asia/Tashkent = UTC+5
 _TIME_RE = re.compile(
     # O'zbek — "soat necha", "soat nechida", "hozir soat", "necha soat"
     r"soat\s*nech|nech\w*\s*soat|hozir\s*soat|vaqt\s*nech|saat\s*nech"
-    # Rus — "который час", "сколько времени", "скажи время/час"
-    r"|который\s*час|сколько\s*врем\w*|скажи\s+(врем\w*|час\w*)"
+    # Rus — "который час", "сколько времени", "текущее время",
+    #        "скажи время/час", "скажи текущее время"
+    r"|который\s*час|сколько\s*врем\w*"
+    r"|текущ\w*\s+врем\w*|врем\w*\s+текущ\w*"
+    r"|скажи\s+(\w+\s+)?(врем\w*|час\w*)"
     r"|врем\w*\s*сейчас|сейчас\s*час"
-    # Ingliz — "what time", "what's the time"
+    # Ingliz
     r"|what\s+time|what'?s\s+the\s+time|current\s+time",
     re.I,
 )
