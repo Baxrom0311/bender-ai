@@ -916,7 +916,13 @@ if _BUTTON:
 
 
 async def _btn_wait() -> None:
-    """Queue dan keyingi button press ni oladi — cancel safe, press yo'qolmaydi."""
+    """Queue dan keyingi button press ni oladi — stale presslarni o'tkazib yuboradi."""
+    # STT/LLM/TTS ishlayotganda bo'lgan presslarni tozalash
+    await asyncio.sleep(0.1)
+    while not _BTN_QUEUE.empty():
+        try: _BTN_QUEUE.get_nowait()
+        except Exception: break
+    # Haqiqiy keyingi press
     await _BTN_QUEUE.get()
 
 
