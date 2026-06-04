@@ -537,21 +537,23 @@ async def record_ptt() -> bytes:
     threading.Thread(target=_watch_web_stop, daemon=True).start()
 
     try:
-        if _BUTTON:
-            # Knopka rejimi: 2-chi bos = to'xtatish (is_pressed tekshirilmaydi)
+        if _BUTTON and _BTN_AEV:
             print("  🎤 Gapiring... [knopka = to'xtat]", flush=True)
-            _BTN_EVENT.clear()
-            btn_task  = asyncio.create_task(asyncio.to_thread(_BTN_EVENT.wait))
-            web_task  = asyncio.create_task(web_stop_ev.wait())
-            await asyncio.wait([btn_task, web_task], return_when=asyncio.FIRST_COMPLETED)
-            btn_task.cancel(); web_task.cancel()
+            # asyncio.Event — cancel bo'lganda thread qolmaydi
+            btn_task = asyncio.create_task(_btn_wait())
+            web_task = asyncio.create_task(web_stop_ev.wait())
+            done, pending = await asyncio.wait(
+                [btn_task, web_task], return_when=asyncio.FIRST_COMPLETED)
+            for t in pending:
+                t.cancel()
         else:
-            # Klaviatura yoki web rejimi
             stdin_task = asyncio.create_task(
                 asyncio.to_thread(input, "  🎤 Gapiring... [Enter = to'xtat] "))
             web_task = asyncio.create_task(web_stop_ev.wait())
-            await asyncio.wait([stdin_task, web_task], return_when=asyncio.FIRST_COMPLETED)
-            stdin_task.cancel(); web_task.cancel()
+            done, pending = await asyncio.wait(
+                [stdin_task, web_task], return_when=asyncio.FIRST_COMPLETED)
+            for t in pending:
+                t.cancel()
     finally:
         stop_flag.set()
         proc.terminate()
@@ -831,11 +833,25 @@ def _music_is_playing() -> bool:
     return _MUSIC_APLAY is not None and _MUSIC_APLAY.poll() is None
 
 
-# Knopka uchun persistent threading.Event — bir marta o'rnatiladi, har safar clear/wait
-_BTN_EVENT = threading.Event()
+# Knopka uchun asyncio.Event — cancel bo'lsa thread qolmaydi, press yo'qolmaydi
+_BTN_ALOOP: asyncio.AbstractEventLoop | None = None
+_BTN_AEV:   asyncio.Event | None = None          # main() da yaratiladi
+
+
+def _btn_press_cb():
+    """gpiozero callback — har button press da chaqiriladi."""
+    if _BTN_ALOOP and _BTN_AEV:
+        _BTN_ALOOP.call_soon_threadsafe(_BTN_AEV.set)
+
 
 if _BUTTON:
-    _BUTTON.when_pressed = lambda: _BTN_EVENT.set()
+    _BUTTON.when_pressed = _btn_press_cb
+
+
+async def _btn_wait() -> None:
+    """asyncio.Event orqali knopka bosilishini kutadi — cancel safe."""
+    _BTN_AEV.clear()
+    await _BTN_AEV.wait()
 
 
 async def _wait_start() -> str:
@@ -844,15 +860,11 @@ async def _wait_start() -> str:
 
     tasks = []
 
-    # Web action queue task
     if _ss and _ss.action_queue:
         tasks.append(asyncio.create_task(_ss.action_queue.get(), name="web"))
 
-    # Button task
-    if _BUTTON:
-        _BTN_EVENT.clear()
-        tasks.append(asyncio.create_task(
-            asyncio.to_thread(_BTN_EVENT.wait), name="btn"))
+    if _BUTTON and _BTN_AEV:
+        tasks.append(asyncio.create_task(_btn_wait(), name="btn"))
     else:
         _drain_stdin()
         tasks.append(asyncio.create_task(
@@ -866,9 +878,8 @@ async def _wait_start() -> str:
     name = finished.get_name()
 
     if name == "web":
-        return finished.result()   # 'go' | 'stop_music' | 'play:<query>'
+        return finished.result()
 
-    # Button yoki stdin
     if name == "stdin":
         cmd = finished.result().strip().lower()
         if cmd in {"s", "stop", "to'xtat", "toxtat"}:
@@ -908,6 +919,11 @@ async def main():
     # Shared state queue yaratish
     if _ss:
         _ss.action_queue = asyncio.Queue()
+
+    # Asyncio button event — loop ma'lum bo'lgandan keyin yaratiladi
+    global _BTN_ALOOP, _BTN_AEV
+    _BTN_ALOOP = asyncio.get_event_loop()
+    _BTN_AEV   = asyncio.Event()
 
     # Web UI (aiohttp) — background da ishga tushadi
     try:
