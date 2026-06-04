@@ -141,7 +141,21 @@ _gemini_model = next(
     (p.get("model", "gemini-2.5-flash") for p in CFG.get("llm", {}).get("providers", []) if p.get("name") == "gemini"),
     "gemini-2.5-flash"
 )
-_ALSA_INPUT  = CFG.get("audio", {}).get("input_device_name", "") or "plughw:0,0"
+def _detect_usb_capture() -> str:
+    """USB capture card nomini avtomatik topish (card raqami o'zgarsa ham ishlaydi)."""
+    try:
+        r = subprocess.run(["arecord", "-l"], capture_output=True, text=True)
+        for line in r.stdout.splitlines():
+            if "card" in line.lower():
+                import re as _re2
+                m = _re2.search(r"card (\d+):.*?\[(.*?)\]", line)
+                if m:
+                    return f"plughw:{m.group(2).strip().replace(' ','')},0"
+    except Exception:
+        pass
+    return "plughw:0,0"
+
+_ALSA_INPUT  = CFG.get("audio", {}).get("input_device_name", "") or _detect_usb_capture()
 _ALSA_OUTPUT = CFG.get("audio", {}).get("output_device_name", "") or "pulse"
 _SAMPLE_RATE = CFG.get("audio", {}).get("sample_rate", 16000)
 
