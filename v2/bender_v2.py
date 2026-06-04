@@ -605,12 +605,12 @@ async def play_youtube(query: str):
     # 1. yt-dlp: audio ma'lumotini stdout ga yozadi (URL emas, to'g'ridan data)
     _MUSIC_YTDLP = subprocess.Popen(
         [_YTDLP,
-         "--quiet", "--no-warnings", "--no-playlist", "--no-part",
+         "--no-playlist", "--no-part",
          "-f", "bestaudio[ext=webm]/bestaudio[ext=m4a]/bestaudio/best",
          "-o", "-",                  # stdout ga yoz
          f"ytsearch1:{query}"],
         stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,     # xatolarni ko'rish uchun
     )
 
     # 2. ffmpeg: har qanday audio formatni PCM ga o'giradi
@@ -637,6 +637,13 @@ async def play_youtube(query: str):
 
     logger.info("music_pipeline_started", query=query)
 
+    # Background da yt-dlp xatolarini kuzat
+    def _watch_ytdlp():
+        err = _MUSIC_YTDLP.stderr.read().decode("utf-8", errors="ignore").strip()
+        if err:
+            logger.warning("ytdlp_error", msg=err[:200])
+    threading.Thread(target=_watch_ytdlp, daemon=True).start()
+
 
 async def _extract_query(text: str) -> str:
     """Foydalanuvchi so'rovidan qo'shiq nomini LLM bilan ajratib olish."""
@@ -644,15 +651,21 @@ async def _extract_query(text: str) -> str:
     async for chunk in llm_stream(
         text,
         system=(
-            "Extract the artist or song name from this music request. "
-            "Return ONLY the name (1-6 words). Examples: "
-            "Miyagi qoshigini qoyib ber → Miyagi; "
-            "Postavy muzyku Mona i Ardan → Mona Ardan; "
-            "play Adele Hello → Adele Hello. No extra text."
+            "Extract ONLY the artist or song name from this music request. "
+            "Do NOT include assistant names like Bender, Alisa, Siri, etc. "
+            "Return 1-5 words maximum. Examples:\n"
+            "Bender Miyagi qoshigini qoyib ber → Miyagi\n"
+            "Bender bochalar guruhi boyvachcha qoshigini qoy → Bochalar guruhi boyvachcha\n"
+            "Postavy muzyku Mona i Ardan → Mona Ardan\n"
+            "play Adele Hello → Adele Hello\n"
+            "No extra text, no punctuation."
         ),
     ):
         full += chunk
-    return full.strip().strip("\"'.,")
+    result = full.strip().strip("\"'.,")
+    # Assistent nomini boshidan olib tashlash (fallback)
+    result = re.sub(r"^(bender|alisa|siri|alexa)\s+", "", result, flags=re.I)
+    return result
 
 
 
