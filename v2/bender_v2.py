@@ -1056,6 +1056,58 @@ async def main():
                 await play_youtube(query)
             continue
 
+        # Web dan matn buyrug'i: 'text:<matn>' — STT ni o'tkazib yuboradi
+        if isinstance(action, str) and action.startswith("text:"):
+            text = action[5:].strip()
+            if not text:
+                continue
+            print(f"\n  [Web] Siz: {text}")
+            _disp_stt(text)
+            if _ss: await _ss.broadcast({"last_stt": text, "status": "thinking"})
+            _disp_state("thinking")
+            lang = _detect_lang(text)
+
+            if _OFFLINE_ON_RE.search(text):
+                _set_offline(True)
+                reply = _OFFLINE_REPLIES["on"].get(lang, _OFFLINE_REPLIES["on"]["uz"])
+                await _play_beep_async(); await tts_stream_full(reply, lang)
+                if _ss: await _ss.broadcast({"offline": True, "status": "idle"})
+            elif _OFFLINE_OFF_RE.search(text):
+                _set_offline(False)
+                reply = _OFFLINE_REPLIES["off"].get(lang, _OFFLINE_REPLIES["off"]["uz"])
+                await _play_beep_async(); await tts_stream_full(reply, lang)
+                if _ss: await _ss.broadcast({"offline": False, "status": "idle"})
+            elif smart_cmd := parse_smart_home_cmd(text):
+                reply = await asyncio.to_thread(execute_smart_cmd, smart_cmd)
+                print(f"  Bender: {reply}")
+                await _play_beep_async(); await tts_stream_full(reply, _detect_lang(reply))
+            elif quick := fast_intent(text):
+                await _play_beep_async(); await tts_stream_full(quick, _detect_lang(quick))
+            elif is_stop_music(text):
+                stop_music()
+                msg = {"uz": "To'xtatildi.", "ru": "Остановлено.", "en": "Stopped."}.get(lang, "To'xtatildi.")
+                await _play_beep_async(); await tts_stream_full(msg, lang)
+                if _ss: await _ss.broadcast({"music_playing": False, "status": "idle"})
+            elif is_music_request(text):
+                if _OFFLINE_MODE:
+                    reply = _OFFLINE_REPLIES["blocked_music"].get(lang, _OFFLINE_REPLIES["blocked_music"]["uz"])
+                    await _play_beep_async(); await tts_stream_full(reply, lang)
+                else:
+                    query = await _extract_query(text) or text
+                    _disp_state("playing")
+                    if _ss: await _ss.broadcast({"music_playing": True, "music_query": query})
+                    await play_youtube(query)
+            else:
+                if _OFFLINE_MODE:
+                    reply = _OFFLINE_REPLIES["blocked_llm"].get(lang, _OFFLINE_REPLIES["blocked_llm"]["uz"])
+                    await _play_beep_async(); await tts_stream_full(reply, lang)
+                else:
+                    await respond(text)
+                    if _ss: await _ss.broadcast({"last_response": _ss.state.get("last_response", ""), "status": "idle"})
+            _disp_state("idle")
+            print()
+            continue
+
         # Yozish boshlanadi
         print("  ● Yozilmoqda...", flush=True)
         _disp_state("listening")

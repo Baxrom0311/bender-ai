@@ -115,8 +115,13 @@ h1{color:#7eb8f7;font-size:1.2rem;margin-bottom:12px;text-align:center}
   <div class="speech-box"><div class="label">Siz:</div><div class="text" id="stt-text">—</div></div>
   <div class="speech-box"><div class="label">Bender:</div><div class="text" id="resp-text">—</div></div>
   <div class="row">
-    <button class="btn btn-green" id="btn-rec" onclick="voiceStart()">🎤 Boshlash</button>
+    <button class="btn btn-green" id="btn-rec" onclick="voiceStart()">🎤 Pi mic</button>
     <button class="btn btn-red"   id="btn-stop-rec" onclick="voiceStop()" disabled>⏹ To'xtatish</button>
+    <button class="btn btn-blue"  id="btn-browser-mic" onclick="browserMicToggle()">🌐 Brauzer mic</button>
+  </div>
+  <div class="music-row" style="margin-top:8px">
+    <input id="text-cmd-input" placeholder="Buyruq yozing... (masalan: chiroqni yoq)" onkeydown="if(event.key==='Enter')sendTextCmd()">
+    <button class="btn btn-blue" style="flex:0;padding:9px 14px" onclick="sendTextCmd()">→</button>
   </div>
 </div>
 
@@ -159,6 +164,7 @@ const ROOMS = {
 };
 
 let recording = false;
+let browserMic = null;
 
 function log(msg){
   document.getElementById('log').textContent = msg;
@@ -181,6 +187,50 @@ function voiceStart(){
 function voiceStop(){
   if(!recording) return;
   api('/api/voice/stop');
+}
+
+async function sendTextCmd(){
+  const inp = document.getElementById('text-cmd-input');
+  const text = inp.value.trim();
+  if(!text) return;
+  inp.value = '';
+  log('Yuborildi: '+text);
+  await api('/api/text', {text});
+}
+
+function browserMicToggle(){
+  const btn = document.getElementById('btn-browser-mic');
+  if(browserMic){
+    browserMic.stop();
+    browserMic = null;
+    btn.textContent = '🌐 Brauzer mic';
+    btn.classList.remove('active');
+    return;
+  }
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if(!SpeechRecognition){ log('Brauzer Speech API qo\'llab-quvvatlamaydi'); return; }
+  browserMic = new SpeechRecognition();
+  browserMic.lang = 'uz-UZ';
+  browserMic.interimResults = false;
+  browserMic.continuous = false;
+  browserMic.onstart = () => {
+    btn.textContent = '🔴 Tinglayabdi...';
+    btn.classList.add('active');
+    document.getElementById('vstatus').textContent = '🌐 Brauzer mikrofon...';
+    document.getElementById('vstatus').className = 'voice-status recording';
+  };
+  browserMic.onresult = (e) => {
+    const text = e.results[0][0].transcript;
+    log('Tanildi: '+text);
+    api('/api/text', {text});
+  };
+  browserMic.onerror = (e) => { log('Mic xato: '+e.error); };
+  browserMic.onend = () => {
+    browserMic = null;
+    btn.textContent = '🌐 Brauzer mic';
+    btn.classList.remove('active');
+  };
+  browserMic.start();
 }
 function musicPlay(){
   const q = document.getElementById('music-input').value.trim();
@@ -311,6 +361,21 @@ async def handle_voice_start(req):
     return web.json_response({"ok": True})
 
 
+async def handle_text_cmd(req):
+    """Matn buyrug'ini to'g'ridan STT ni o'tkazib yuboradi."""
+    if ss.action_queue is None:
+        return web.json_response({"ok": False, "error": "Bender ishlamayapti"}, status=503)
+    try:
+        body = await req.json()
+        text = body.get("text", "").strip()
+    except Exception:
+        return web.json_response({"ok": False, "error": "JSON xato"}, status=400)
+    if not text:
+        return web.json_response({"ok": False, "error": "text bo'sh"}, status=400)
+    await ss.action_queue.put(f"text:{text}")
+    return web.json_response({"ok": True})
+
+
 async def handle_voice_stop(req):
     ss.stop_recording.set()
     return web.json_response({"ok": True})
@@ -383,6 +448,7 @@ def create_app() -> web.Application:
     app.router.add_get("/api/status",                 handle_status)
     app.router.add_post("/api/voice/start",           handle_voice_start)
     app.router.add_post("/api/voice/stop",            handle_voice_stop)
+    app.router.add_post("/api/text",                  handle_text_cmd)
     app.router.add_post("/api/music/play",            handle_music_play)
     app.router.add_post("/api/music/stop",            handle_music_stop)
     app.router.add_post("/api/led/{room}/{action}",   handle_led)
