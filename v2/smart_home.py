@@ -26,8 +26,9 @@ MQTT_BROKER = "localhost"
 MQTT_PORT   = 1883
 MQTT_TOPIC_PREFIX = "bender"
 
-# Xona nomlari (ESP32 konfiguratsiyasi bilan bir xil bo'lishi shart)
-ROOMS = ["living", "kitchen", "bedroom", "bathroom"]
+# Qurilma nomlari (ESP32 konfiguratsiyasi bilan bir xil bo'lishi shart)
+# pastki=LED:33+servo:13 | pianina=LED:26 | shkaf=LED:27 | DHT22:14
+ROOMS = ["pastki", "pianina", "shkaf"]
 
 
 class SmartHome:
@@ -183,22 +184,20 @@ def get_smart_home() -> SmartHome:
 # Xona nomlari — uz/ru/en → MQTT nom
 _ROOM_NAMES = {
     # O'zbek
-    "mehmonxona": "living",  "qabulxona": "living",   "zal": "living",
-    "oshxona":    "kitchen", "kuxnya":    "kitchen",
-    "yotoqxona":  "bedroom", "xona":      "bedroom",
-    "hammom":     "bathroom","tualet":    "bathroom",
-    "hamma":      "all",     "barchasi":  "all",
+    "pastki":     "pastki",  "pastdagi":  "pastki",   "past":      "pastki",
+    "pianina":    "pianina", "royal":     "pianina",
+    "shkaf":      "shkaf",   "shkafcha":  "shkaf",
+    "eshik":      "pastki",  "eshikni":   "pastki",
+    "hamma":      "all",     "barchasi":  "all",       "hammasi":   "all",
     # Rus
-    "гостиная":   "living",  "зал":       "living",
-    "кухня":      "kitchen", "кухне":     "kitchen",
-    "спальня":    "bedroom", "спальне":   "bedroom",
-    "ванная":     "bathroom","туалет":    "bathroom",
+    "нижний":     "pastki",  "нижн":      "pastki",
+    "пианино":    "pianina",
+    "шкаф":       "shkaf",
     "все":        "all",     "везде":     "all",
     # English
-    "living":     "living",  "lounge":    "living",
-    "kitchen":    "kitchen",
-    "bedroom":    "bedroom", "room":      "bedroom",
-    "bathroom":   "bathroom","toilet":    "bathroom",
+    "bottom":     "pastki",  "lower":     "pastki",   "door":      "pastki",
+    "piano":      "pianina",
+    "cabinet":    "shkaf",   "shelf":     "shkaf",
     "all":        "all",     "everywhere":"all",
 }
 
@@ -264,8 +263,8 @@ def execute_smart_cmd(cmd: dict) -> str:
 
     # Xona nomini o'zbekcha aytish
     _room_uz = {
-        "living": "mehmonxona", "kitchen": "oshxona",
-        "bedroom": "yotoqxona", "bathroom": "hammom", "all": "hamma xona",
+        "pastki":  "pastdagi",  "pianina": "pianina ustidagi",
+        "shkaf":   "shkaf ustidagi", "all": "hamma",
     }
     room_name = _room_uz.get(room, room)
 

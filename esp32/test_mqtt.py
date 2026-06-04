@@ -77,8 +77,8 @@ else:
     print("  ✗ DHT22 javob bermadi (pin 4 ni tekshiring)")
 
 # ── 4. LED test ───────────────────────────────────────────────────────────────
-print("\n[4] LED test (living xona)...")
-rooms = ["living", "kitchen", "bedroom", "bathroom"]
+print("\n[4] LED test (barcha chiroqlar)...")
+rooms = ["pastki", "pianina", "shkaf"]
 for room in rooms:
     client.publish(f"{PREFIX}/cmd/led/{room}", "on")
     time.sleep(0.3)
@@ -97,13 +97,13 @@ time.sleep(0.5)
 print("  LED lar o'chirildi")
 
 # ── 5. Servo test ─────────────────────────────────────────────────────────────
-print("\n[5] Servo test (living eshigi)...")
-client.publish(f"{PREFIX}/cmd/servo/living", "open")
+print("\n[5] Servo test (pastki eshik, pin 13)...")
+client.publish(f"{PREFIX}/cmd/servo/pastki", "open")
 time.sleep(1.5)
-state = received.get(f"{PREFIX}/status/servo/living", "?")
-print(f"  {'✓' if state == 'open' else '✗'} living eshigi: {state}")
+state = received.get(f"{PREFIX}/status/servo/pastki", "?")
+print(f"  {'✓' if state == 'open' else '✗'} pastki eshik: {state}")
 
-client.publish(f"{PREFIX}/cmd/servo/living", "close")
+client.publish(f"{PREFIX}/cmd/servo/pastki", "close")
 time.sleep(1)
 print("  Servo yopildi")
 
@@ -113,15 +113,15 @@ sys.path.insert(0, "/home/baxrom/alisa_ai/v2")
 from smart_home import parse_smart_home_cmd
 
 voice_tests = [
-    ("oshxona chirog'ini yoq",        {"type": "led",   "room": "kitchen", "action": "on"}),
-    ("yotoqxona chirog'ini o'chir",   {"type": "led",   "room": "bedroom", "action": "off"}),
-    ("mehmonxona eshigini och",        {"type": "servo", "room": "living",  "action": "open"}),
-    ("hammom eshigini yop",           {"type": "servo", "room": "bathroom","action": "close"}),
+    ("pastdagi chiroqni yoq",         {"type": "led",   "room": "pastki",  "action": "on"}),
+    ("pastki chiroqni o'chir",        {"type": "led",   "room": "pastki",  "action": "off"}),
+    ("pianina ustidagi chiroqni yoq", {"type": "led",   "room": "pianina", "action": "on"}),
+    ("shkaf ustidagi chiroqni o'chir",{"type": "led",   "room": "shkaf",   "action": "off"}),
+    ("eshikni och",                   {"type": "servo", "room": "pastki",  "action": "open"}),
+    ("eshikni yop",                   {"type": "servo", "room": "pastki",  "action": "close"}),
     ("harorat necha",                 {"type": "sensor","room": "all",     "action": "request"}),
-    ("hamma xona chirog'ini yoq",     {"type": "led",   "room": "all",     "action": "on"}),
-    ("включи свет на кухне",          {"type": "led",   "room": "kitchen", "action": "on"}),
-    ("открой дверь в спальне",        {"type": "servo", "room": "bedroom", "action": "open"}),
-    ("turn on living room light",     {"type": "led",   "room": "living",  "action": "on"}),
+    ("hamma chiroqni yoq",            {"type": "led",   "room": "all",     "action": "on"}),
+    ("включи нижний свет",            {"type": "led",   "room": "pastki",  "action": "on"}),
 ]
 
 ok = 0

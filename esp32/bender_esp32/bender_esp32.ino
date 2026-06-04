@@ -36,13 +36,19 @@ const int   MQTT_PORT   = 1883;
 const char* DEVICE_ID   = "bender-esp32";
 
 // ─── DHT22 sensor ────────────────────────────────────────────────────────────
-#define DHT_PIN   4
+#define DHT_PIN   14
 #define DHT_TYPE  DHT22
 
-// ─── Xonalar konfiguratsiyasi ─────────────────────────────────────────────────
+// ─── Qurilmalar konfiguratsiyasi ──────────────────────────────────────────────
 //  name      : MQTT topic da ishlatiladi (kichik harf)
 //  led_pin   : LED yoki relay pini (-1 = yo'q)
 //  servo_pin : Servo pini (-1 = yo'q)
+//
+//  Haqiqiy pinlar:
+//    pastki  → LED:33  Servo:13  (pastdagi chiroq + eshik)
+//    pianina → LED:26  Servo:-1  (pianina ustidagi chiroq)
+//    shkaf   → LED:27  Servo:-1  (shkaf ustidagi chiroq)
+//    DHT22   → PIN:14
 
 struct Room {
   const char* name;
@@ -53,12 +59,11 @@ struct Room {
 };
 
 Room rooms[] = {
-  { "living",   2,  13, false, false },   // Mehmonxona
-  { "kitchen",  5,  14, false, false },   // Oshxona
-  { "bedroom", 18,  27, false, false },   // Yotoqxona
-  { "bathroom",19,  -1, false, false },   // Hammom (servo yo'q)
+  { "pastki",   33,  13, false, false },   // Pastdagi LED + eshik servo
+  { "pianina",  26,  -1, false, false },   // Pianina ustidagi LED
+  { "shkaf",    27,  -1, false, false },   // Shkaf ustidagi LED
 };
-const int NUM_ROOMS = 4;
+const int NUM_ROOMS = 3;
 
 // Servo open/close burchaklari
 const int SERVO_OPEN   = 90;
