@@ -13,7 +13,7 @@ sys.path.insert(0, "/home/baxrom/alisa_ai")
 
 import paho.mqtt.client as mqtt
 
-BROKER = "localhost"
+BROKER = "localhost"  # Pi o'zida ishlaganda localhost, ESP32 uchun baxrom.local
 PORT   = 1883
 PREFIX = "bender"
 

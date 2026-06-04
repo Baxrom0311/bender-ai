@@ -31,7 +31,7 @@
 // ─── WiFi va MQTT sozlamalar ──────────────────────────────────────────────────
 const char* WIFI_SSID   = "WIFI_NOMI";          // <-- o'zgartiring
 const char* WIFI_PASS   = "WIFI_PAROLI";         // <-- o'zgartiring
-const char* MQTT_SERVER = "192.168.0.117";       // Pi IP manzili
+const char* MQTT_SERVER = "baxrom.local";         // Pi hostname (mDNS — IP o'zgarmaydi)
 const int   MQTT_PORT   = 1883;
 const char* DEVICE_ID   = "bender-esp32";
 
