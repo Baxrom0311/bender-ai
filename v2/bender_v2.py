@@ -520,40 +520,38 @@ async def record_ptt() -> bytes:
             except Exception:
                 break
 
-    t = threading.Thread(target=_record_thread, daemon=True)
-    t.start()
+    rec_thread = threading.Thread(target=_record_thread, daemon=True)
+    rec_thread.start()
 
     # Web stop signalini tozalash
     if _ss:
         _ss.stop_recording.clear()
 
     # Web stop eventini kuzatuvchi
-    loop = asyncio.get_event_loop()
     web_stop_ev = asyncio.Event()
     def _watch_web_stop():
         if _ss:
             _ss.stop_recording.wait()
-            loop.call_soon_threadsafe(web_stop_ev.set)
+            asyncio.get_running_loop().call_soon_threadsafe(web_stop_ev.set)
     threading.Thread(target=_watch_web_stop, daemon=True).start()
 
     try:
         if _BUTTON and _BTN_QUEUE:
             print("  🎤 Gapiring... [knopka = to'xtat]", flush=True)
-            # asyncio.Event — cancel bo'lganda thread qolmaydi
             btn_task = asyncio.create_task(_btn_wait())
             web_task = asyncio.create_task(web_stop_ev.wait())
             done, pending = await asyncio.wait(
                 [btn_task, web_task], return_when=asyncio.FIRST_COMPLETED)
-            for t in pending:
-                t.cancel()
+            for task in pending:
+                task.cancel()
         else:
             stdin_task = asyncio.create_task(
                 asyncio.to_thread(input, "  🎤 Gapiring... [Enter = to'xtat] "))
             web_task = asyncio.create_task(web_stop_ev.wait())
             done, pending = await asyncio.wait(
                 [stdin_task, web_task], return_when=asyncio.FIRST_COMPLETED)
-            for t in pending:
-                t.cancel()
+            for task in pending:
+                task.cancel()
     finally:
         stop_flag.set()
         proc.terminate()
@@ -561,7 +559,7 @@ async def record_ptt() -> bytes:
             proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
             proc.kill()
-        t.join(timeout=3)
+        rec_thread.join(timeout=3)
 
     return _pcm_to_wav(frames)
 
