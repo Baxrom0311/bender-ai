@@ -28,6 +28,7 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import datetime, timezone, timedelta
 import wave
 from pathlib import Path
 
@@ -621,6 +622,78 @@ async def _extract_query(text: str) -> str:
 
 
 
+# ── Toshkent soat/sana (UTC+5) — LLM ga bormaydi ────────────────────────────
+
+_TZ_TSH = timezone(timedelta(hours=5))   # Asia/Tashkent = UTC+5
+
+_TIME_RE = re.compile(
+    # O'zbek — "soat necha", "soat nechida", "hozir soat", "necha soat"
+    r"soat\s*nech|nech\w*\s*soat|hozir\s*soat|vaqt\s*nech|saat\s*nech"
+    # Rus — "который час", "сколько времени", "скажи время/час"
+    r"|который\s*час|сколько\s*врем\w*|скажи\s+(врем\w*|час\w*)"
+    r"|врем\w*\s*сейчас|сейчас\s*час"
+    # Ingliz — "what time", "what's the time"
+    r"|what\s+time|what'?s\s+the\s+time|current\s+time",
+    re.I,
+)
+_DATE_RE = re.compile(
+    # O'zbek — "bugun qaysi kun", "qaysi kun", "sana"
+    r"bugun\s*qaysi|qaysi\s*kun|qanday\s*kun|sana\s*nech|bugun\s*nech"
+    # Rus — "какое число", "какой день", "сегодня дата"
+    r"|какое\s*число|какой\s*сегодня|сегодня\s*какое|какое\s*сегодня"
+    r"|скажи\s+дат\w*|дата\s*сегодня"
+    # Ingliz — "what day", "today's date"
+    r"|what\s+(day|date)|today'?s?\s*(date|day)|current\s+date",
+    re.I,
+)
+
+_WEEKDAYS = {
+    "uz": ["Dushanba","Seshanba","Chorshanba","Payshanba","Juma","Shanba","Yakshanba"],
+    "ru": ["Понедельник","Вторник","Среда","Четверг","Пятница","Суббота","Воскресенье"],
+    "en": ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"],
+}
+_MONTHS = {
+    "uz": ["yanvar","fevral","mart","aprel","may","iyun",
+           "iyul","avgust","sentabr","oktabr","noyabr","dekabr"],
+    "ru": ["января","февраля","марта","апреля","мая","июня",
+           "июля","августа","сентября","октября","ноября","декабря"],
+    "en": ["January","February","March","April","May","June",
+           "July","August","September","October","November","December"],
+}
+
+
+def _time_response(lang: str) -> str:
+    now = datetime.now(_TZ_TSH)
+    h, m = now.hour, now.minute
+    if lang == "ru":
+        return f"Сейчас {h}:{m:02d}."
+    if lang == "en":
+        period = "AM" if h < 12 else "PM"
+        return f"It's {h % 12 or 12}:{m:02d} {period}."
+    return f"Hozir soat {h}:{m:02d}."
+
+
+def _date_response(lang: str) -> str:
+    now  = datetime.now(_TZ_TSH)
+    wd   = now.weekday()   # 0=Monday
+    d, mo = now.day, now.month - 1
+    if lang == "ru":
+        return f"Сегодня {_WEEKDAYS['ru'][wd]}, {d} {_MONTHS['ru'][mo]}."
+    if lang == "en":
+        return f"Today is {_WEEKDAYS['en'][wd]}, {_MONTHS['en'][mo]} {d}."
+    return f"Bugun {_WEEKDAYS['uz'][wd]}, {d}-{_MONTHS['uz'][mo]}."
+
+
+def fast_intent(text: str) -> str | None:
+    """LLM ga bormay tez javob. None = oddiy savol, LLM ga yuborsin."""
+    lang = _detect_lang(text)
+    if _TIME_RE.search(text):
+        return _time_response(lang)
+    if _DATE_RE.search(text):
+        return _date_response(lang)
+    return None
+
+
 # ── LLM + TTS pipeline ────────────────────────────────────────────────────────
 
 _SENT_RE = re.compile(r'(?<=[.!?…])\s+')
@@ -776,8 +849,16 @@ async def main():
         print(f"\n  Siz: {text}")
         _disp_stt(text)   # oxirgi STT matnini ekranga yoz
 
-        # 1. Musiqa to'xtatish buyrug'i
-        if is_stop_music(text):
+        # 1. Tez javoblar: soat, sana (LLM ga bormaydi, UTC+5 Toshkent)
+        quick = fast_intent(text)
+        if quick:
+            print(f"  Bender: {quick}")
+            await _play_beep_async()
+            await tts_stream_full(quick, _detect_lang(quick))
+            _disp_state("idle")
+
+        # 2. Musiqa to'xtatish buyrug'i
+        elif is_stop_music(text):
             stop_music()
             lang = _detect_lang(text)
             msg = {"uz": "To'xtatildi.", "ru": "Остановлено.", "en": "Stopped."}.get(lang, "To'xtatildi.")
@@ -785,7 +866,7 @@ async def main():
             await tts_stream_full(msg, lang)
             _disp_state("idle")
 
-        # 2. Musiqa ijro etish buyrug'i
+        # 3. Musiqa ijro etish buyrug'i
         elif is_music_request(text):
             print("  🎵 YouTube...", flush=True)
             _disp_state("playing")
@@ -794,7 +875,7 @@ async def main():
                 query = text
             await play_youtube(query)
 
-        # 3. Oddiy savol → LLM
+        # 4. Oddiy savol → LLM
         else:
             print("  Bender: ", end="", flush=True)
             _disp_state("thinking")
