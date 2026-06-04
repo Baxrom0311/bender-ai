@@ -12,6 +12,7 @@ MQTT broker: Mosquitto (Pi da ishlaydi)
 """
 
 import json
+import os
 import threading
 import time
 from typing import Callable
@@ -50,7 +51,7 @@ class SmartHome:
             print("[smart_home] paho-mqtt o'rnatilmagan")
             return
 
-        self._client = mqtt_client.Client(client_id="bender-pi")
+        self._client = mqtt_client.Client(client_id=f"bender-pi-{os.getpid()}")
         self._client.on_connect    = self._on_connect
         self._client.on_message    = self._on_message
         self._client.on_disconnect = self._on_disconnect
