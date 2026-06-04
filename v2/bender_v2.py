@@ -64,6 +64,18 @@ except Exception as _disp_err:
     print(f"[display] yuklanmadi: {_disp_err}")
     _DISPLAY = None
 
+# GPIO knopka (ixtiyoriy — GPIO17, pull-up, press=LOW)
+BUTTON_GPIO_PIN = 17   # physical pin 11 → GND (pin 9)
+_BUTTON = None
+try:
+    if "/usr/lib/python3/dist-packages" not in sys.path:
+        sys.path.insert(0, "/usr/lib/python3/dist-packages")
+    from gpiozero import Button as _GpioButton
+    _BUTTON = _GpioButton(BUTTON_GPIO_PIN, pull_up=True, bounce_time=0.05)
+    print(f"[button] GPIO {BUTTON_GPIO_PIN} tayyor (bosib turing = yozish)")
+except Exception as _btn_err:
+    print(f"[button] GPIO yuklanmadi: {_btn_err} → klaviatura rejimi")
+
 ROOT    = Path(__file__).parent.parent
 _YTDLP  = str(ROOT / ".venv" / "bin" / "yt-dlp")
 
@@ -498,8 +510,12 @@ async def record_ptt() -> bytes:
     t.start()
 
     try:
-        # Ikkinchi Enter bosilguncha kutish
-        await asyncio.to_thread(input, "  🎤 Gapiring... [Enter = to'xtat] ")
+        if _BUTTON and _BUTTON.is_pressed:
+            # Knopka qo'yib yuborilguncha yozadi
+            await asyncio.to_thread(_BUTTON.wait_for_release)
+        else:
+            # Klaviatura rejimi: Enter bosilguncha yozadi
+            await asyncio.to_thread(input, "  🎤 Gapiring... [Enter = to'xtat] ")
     finally:
         stop_flag.set()
         proc.terminate()
@@ -765,20 +781,59 @@ _CMD_STOP  = {"s", "stop", "to'xtat", "toxtat"}   # musiqa to'xtatish shortcut
 
 
 async def _wait_start() -> str:
-    """Enter → 'go' | s → 'stop' | q → 'quit'."""
-    _drain_stdin()
-    try:
-        line = await asyncio.to_thread(
-            input, "\n  [Enter = gapirish | s = musiqa to'xtat | q = chiqish] > "
+    """Knopka yoki Enter → 'go' | s+Enter → 'stop' | q+Enter → 'quit'."""
+    if _BUTTON:
+        # Knopka rejimi: bosilguncha kutadi, klaviatura ham qabul qilinadi
+        loop = asyncio.get_event_loop()
+        go_event = asyncio.Event()
+
+        def _on_press():
+            loop.call_soon_threadsafe(go_event.set)
+
+        _BUTTON.when_pressed = _on_press
+        print("\n  [● knopka = gapirish | s+Enter = to'xtat | q+Enter = chiqish] ",
+              end="", flush=True)
+
+        # Knopka yoki stdin — qaysi avval bo'lsa
+        btn_task   = asyncio.create_task(go_event.wait())
+        stdin_task = asyncio.create_task(
+            asyncio.to_thread(sys.stdin.readline)
         )
-    except (EOFError, KeyboardInterrupt):
-        return "quit"
-    cmd = line.strip().lower()
-    if cmd in _CMD_QUIT:
-        return "quit"
-    if cmd in _CMD_STOP:
-        return "stop"
-    return "go"
+        done, pending = await asyncio.wait(
+            [btn_task, stdin_task], return_when=asyncio.FIRST_COMPLETED
+        )
+        for t in pending:
+            t.cancel()
+
+        if btn_task in done:
+            return "go"
+        # Klaviatura
+        line = ""
+        try:
+            line = stdin_task.result()
+        except Exception:
+            pass
+        cmd = line.strip().lower()
+        if cmd in _CMD_QUIT:
+            return "quit"
+        if cmd in _CMD_STOP:
+            return "stop"
+        return "go"
+    else:
+        # Klaviatura rejimi (knopka yo'q)
+        _drain_stdin()
+        try:
+            line = await asyncio.to_thread(
+                input, "\n  [Enter = gapirish | s = to'xtat | q = chiqish] > "
+            )
+        except (EOFError, KeyboardInterrupt):
+            return "quit"
+        cmd = line.strip().lower()
+        if cmd in _CMD_QUIT:
+            return "quit"
+        if cmd in _CMD_STOP:
+            return "stop"
+        return "go"
 
 
 # ── Ding beep ─────────────────────────────────────────────────────────────────
@@ -816,12 +871,21 @@ async def main():
         _DISPLAY.start(refresh_sec=2.0)
     _disp_state("idle")
 
-    print("\n  ╔════════════════════════════════════════╗")
-    print("  ║  Enter       → gapirish               ║")
-    print("  ║  Enter (stop)→ to'xtatish va yuborish ║")
-    print("  ║  s + Enter   → musiqa to'xtatish      ║")
-    print("  ║  q + Enter   → chiqish                ║")
-    print("  ╚════════════════════════════════════════╝")
+    if _BUTTON:
+        print("\n  ╔════════════════════════════════════════╗")
+        print("  ║  ● KNOPKA bosib turing → gapirish     ║")
+        print("  ║  ● qo'yib yuboring    → yuborish      ║")
+        print(f"  ║  GPIO {BUTTON_GPIO_PIN} (pin 11) → GND (pin 9)  ║")
+        print("  ║  s + Enter → musiqa to'xtatish        ║")
+        print("  ║  q + Enter → chiqish                  ║")
+        print("  ╚════════════════════════════════════════╝")
+    else:
+        print("\n  ╔════════════════════════════════════════╗")
+        print("  ║  Enter       → gapirish               ║")
+        print("  ║  Enter (stop)→ to'xtatish va yuborish ║")
+        print("  ║  s + Enter   → musiqa to'xtatish      ║")
+        print("  ║  q + Enter   → chiqish                ║")
+        print("  ╚════════════════════════════════════════╝")
 
     while True:
         action = await _wait_start()
