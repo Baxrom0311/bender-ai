@@ -113,15 +113,30 @@ sys.path.insert(0, "/home/baxrom/alisa_ai/v2")
 from smart_home import parse_smart_home_cmd
 
 voice_tests = [
-    ("pastdagi chiroqni yoq",         {"type": "led",   "room": "pastki",  "action": "on"}),
-    ("pastki chiroqni o'chir",        {"type": "led",   "room": "pastki",  "action": "off"}),
-    ("pianina ustidagi chiroqni yoq", {"type": "led",   "room": "pianina", "action": "on"}),
-    ("shkaf ustidagi chiroqni o'chir",{"type": "led",   "room": "shkaf",   "action": "off"}),
-    ("eshikni och",                   {"type": "servo", "room": "pastki",  "action": "open"}),
-    ("eshikni yop",                   {"type": "servo", "room": "pastki",  "action": "close"}),
-    ("harorat necha",                 {"type": "sensor","room": "all",     "action": "request"}),
-    ("hamma chiroqni yoq",            {"type": "led",   "room": "all",     "action": "on"}),
-    ("включи нижний свет",            {"type": "led",   "room": "pastki",  "action": "on"}),
+    # ── O'zbek ────────────────────────────────────────────────────────────────
+    ("pastdagi chiroqni yoq",          {"type": "led",   "room": "pastki",  "action": "on"}),
+    ("pastki chiroqni o'chir",         {"type": "led",   "room": "pastki",  "action": "off"}),
+    ("pianina ustidagi chiroqni yoq",  {"type": "led",   "room": "pianina", "action": "on"}),
+    ("shkaf ustidagi chiroqni o'chir", {"type": "led",   "room": "shkaf",   "action": "off"}),
+    ("eshikni och",                    {"type": "servo", "room": "pastki",  "action": "open"}),
+    ("eshikni yop",                    {"type": "servo", "room": "pastki",  "action": "close"}),
+    ("harorat necha daraja",           {"type": "sensor","room": "all",     "action": "request"}),
+    ("hamma chiroqni yoq",             {"type": "led",   "room": "all",     "action": "on"}),
+    # ── Rus ───────────────────────────────────────────────────────────────────
+    ("включи нижний свет",             {"type": "led",   "room": "pastki",  "action": "on"}),
+    ("выключи свет у пианино",         {"type": "led",   "room": "pianina", "action": "off"}),
+    ("включи свет у шкафа",            {"type": "led",   "room": "shkaf",   "action": "on"}),
+    ("открой дверь",                   {"type": "servo", "room": "pastki",  "action": "open"}),
+    ("закрой дверь",                   {"type": "servo", "room": "pastki",  "action": "close"}),
+    ("какая температура",              {"type": "sensor","room": "all",     "action": "request"}),
+    # ── English ───────────────────────────────────────────────────────────────
+    ("turn on bottom light",           {"type": "led",   "room": "pastki",  "action": "on"}),
+    ("turn off piano light",           {"type": "led",   "room": "pianina", "action": "off"}),
+    ("turn on cabinet light",          {"type": "led",   "room": "shkaf",   "action": "on"}),
+    ("open door",                      {"type": "servo", "room": "pastki",  "action": "open"}),
+    ("close door",                     {"type": "servo", "room": "pastki",  "action": "close"}),
+    ("what is the temperature",        {"type": "sensor","room": "all",     "action": "request"}),
+    ("turn on all lights",             {"type": "led",   "room": "all",     "action": "on"}),
 ]
 
 ok = 0

@@ -181,32 +181,61 @@ def get_smart_home() -> SmartHome:
 
 # ── Ovoz buyrug'ini parse qilish ──────────────────────────────────────────────
 
-# Xona nomlari — uz/ru/en → MQTT nom
+# Qurilma nomlari — uz/ru/en → MQTT nom
 _ROOM_NAMES = {
     # O'zbek
-    "pastki":     "pastki",  "pastdagi":  "pastki",   "past":      "pastki",
-    "pianina":    "pianina", "royal":     "pianina",
-    "shkaf":      "shkaf",   "shkafcha":  "shkaf",
-    "eshik":      "pastki",  "eshikni":   "pastki",
-    "hamma":      "all",     "barchasi":  "all",       "hammasi":   "all",
+    "pastki":    "pastki", "pastdagi":   "pastki", "past":       "pastki",
+    "eshik":     "pastki", "eshikni":    "pastki", "eshikdan":   "pastki",
+    "pianina":   "pianina","royal":      "pianina","pianinada":  "pianina",
+    "shkaf":     "shkaf",  "shkafcha":   "shkaf",  "shkafda":    "shkaf",
+    "hamma":     "all",    "barchasi":   "all",    "hammasi":    "all",
+    "hammasini": "all",    "bor":        "all",
     # Rus
-    "нижний":     "pastki",  "нижн":      "pastki",
-    "пианино":    "pianina",
-    "шкаф":       "shkaf",
-    "все":        "all",     "везде":     "all",
+    "нижний":    "pastki", "нижнего":    "pastki", "нижнем":     "pastki",
+    "дверь":     "pastki", "дверью":     "pastki", "двери":      "pastki",
+    "пианино":   "pianina","пианине":    "pianina","пианины":    "pianina",
+    "шкаф":      "shkaf",  "шкафа":      "shkaf",  "шкафе":      "shkaf",
+    "все":       "all",    "везде":      "all",    "всё":        "all",
     # English
-    "bottom":     "pastki",  "lower":     "pastki",   "door":      "pastki",
-    "piano":      "pianina",
-    "cabinet":    "shkaf",   "shelf":     "shkaf",
-    "all":        "all",     "everywhere":"all",
+    "bottom":    "pastki", "lower":      "pastki", "floor":      "pastki",
+    "door":      "pastki",
+    "piano":     "pianina",
+    "cabinet":   "shkaf",  "shelf":      "shkaf",  "wardrobe":   "shkaf",
+    "all":       "all",    "everywhere": "all",    "every":      "all",
 }
 
-_LED_ON  = {"yoq", "yoqib", "yonsin", "yondirish", "yoritish",
-            "включи", "включить", "зажги", "on", "turn on", "light on"}
-_LED_OFF = {"o'chir", "o'chirib", "o'chirish", "söndür",
-            "выключи", "выключить", "погаси", "off", "turn off", "light off"}
-_DOOR_OPEN  = {"och", "ochib", "ochish", "открой", "открыть", "open"}
-_DOOR_CLOSE = {"yop", "yopib", "yopish", "закрой", "закрыть", "close"}
+_LED_ON  = {
+    # uz
+    "yoq", "yoqib", "yonsin", "yondir", "yondirish", "yoritish", "yoqilsin",
+    # ru
+    "включи", "включить", "включай", "зажги", "зажечь",
+    # en
+    "on",
+}
+_LED_OFF = {
+    # uz
+    "o'chir", "o'chirib", "o'chirish", "o'chirilsin", "o'chirgin",
+    # ru
+    "выключи", "выключить", "выключай", "погаси", "потуши",
+    # en
+    "off", "disable",
+}
+_DOOR_OPEN  = {
+    # uz
+    "och", "ochib", "ochish", "ochin", "ochiq",
+    # ru
+    "открой", "открыть", "открывай",
+    # en
+    "open",
+}
+_DOOR_CLOSE = {
+    # uz
+    "yop", "yopib", "yopish", "yopsin", "yopiq",
+    # ru
+    "закрой", "закрыть", "закрывай",
+    # en
+    "close", "shut",
+}
 
 import re as _re
 
@@ -229,8 +258,14 @@ def parse_smart_home_cmd(text: str) -> dict | None:
         room = "all"
 
     # Sensor so'rovi
-    sensor_kw = {"harorat", "namlik", "temperatura", "temp", "humidity",
-                 "температура", "влажность", "иссиклик", "намлик"}
+    sensor_kw = {
+        # uz
+        "harorat", "namlik", "temperatura", "issiqlik", "sovuq",
+        # ru
+        "температура", "влажность", "температуру", "климат",
+        # en
+        "temperature", "humidity", "temp", "heat", "weather",
+    }
     if any(w in sensor_kw for w in words):
         return {"type": "sensor", "room": room, "action": "request"}
 
