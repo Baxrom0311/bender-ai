@@ -181,106 +181,137 @@ def get_smart_home() -> SmartHome:
 
 # ── Ovoz buyrug'ini parse qilish ──────────────────────────────────────────────
 
-# Qurilma nomlari — uz/ru/en → MQTT nom
-_ROOM_NAMES = {
-    # O'zbek
-    "pastki":    "pastki", "pastdagi":   "pastki", "past":       "pastki",
-    "eshik":     "pastki", "eshikni":    "pastki", "eshikdan":   "pastki",
-    "pianina":   "pianina","royal":      "pianina","pianinada":  "pianina",
-    "shkaf":     "shkaf",  "shkafcha":   "shkaf",  "shkafda":    "shkaf",
-    "hamma":     "all",    "barchasi":   "all",    "hammasi":    "all",
-    "hammasini": "all",    "bor":        "all",
-    # Rus
-    "нижний":    "pastki", "нижнего":    "pastki", "нижнем":     "pastki",
-    "дверь":     "pastki", "дверью":     "pastki", "двери":      "pastki",
-    "пианино":   "pianina","пианине":    "pianina","пианины":    "pianina",
-    "шкаф":      "shkaf",  "шкафа":      "shkaf",  "шкафе":      "shkaf",
-    "все":       "all",    "везде":      "all",    "всё":        "all",
-    # English
-    "bottom":    "pastki", "lower":      "pastki", "floor":      "pastki",
-    "door":      "pastki",
-    "piano":     "pianina",
-    "cabinet":   "shkaf",  "shelf":      "shkaf",  "wardrobe":   "shkaf",
-    "all":       "all",    "everywhere": "all",    "every":      "all",
-}
-
-_LED_ON  = {
-    # uz
-    "yoq", "yoqib", "yonsin", "yondir", "yondirish", "yoritish", "yoqilsin",
-    # ru
-    "включи", "включить", "включай", "зажги", "зажечь",
-    # en
-    "on",
-}
-_LED_OFF = {
-    # uz
-    "o'chir", "o'chirib", "o'chirish", "o'chirilsin", "o'chirgin",
-    # ru
-    "выключи", "выключить", "выключай", "погаси", "потуши",
-    # en
-    "off", "disable",
-}
-_DOOR_OPEN  = {
-    # uz
-    "och", "ochib", "ochish", "ochin", "ochiq",
-    # ru
-    "открой", "открыть", "открывай",
-    # en
-    "open",
-}
-_DOOR_CLOSE = {
-    # uz
-    "yop", "yopib", "yopish", "yopsin", "yopiq",
-    # ru
-    "закрой", "закрыть", "закрывай",
-    # en
-    "close", "shut",
-}
-
 import re as _re
+
+# ── Regex patterns (so'z ildizlari asosida) ───────────────────────────────────
+# Har bir pattern manosiga mos iboralarning ildizlarini qamrab oladi
+
+# Xona / qurilma
+_RE_ROOM = {
+    "pastki":  _re.compile(
+        r"past(ki|da(gi)?|dan)?|нижн\w*|низ\w*|двер\w*|eshik\w*|floor|bottom|lower|door",
+        _re.I),
+    "pianina": _re.compile(
+        r"pianina\w*|royal\w*|пианин\w*|piano\w*",
+        _re.I),
+    "shkaf":   _re.compile(
+        r"shkaf\w*|шкаф\w*|cabinet\w*|shelf\w*|shelv\w*|wardrobe\w*|bookshelf\w*",
+        _re.I),
+    "all":     _re.compile(
+        r"hamma\w*|barcha\w*|все\w*|везде|всё|every\w*|\ball\b",
+        _re.I),
+}
+
+# Harakatlar — so'z ildizlari + qo'shimchalar bilan
+_RE_LED_ON  = _re.compile(
+    r"yoq(?!i|l)|yondir\w*|yorit\w*|yoqib|yoqil|yonsin"     # uz
+    r"|включ\w*|зажг\w*|зажечь"                              # ru
+    r"|\bon\b",                                               # en
+    _re.I)
+
+_RE_LED_OFF = _re.compile(
+    r"o.chir\w*|söndür\w*|o.chirib|o.chiril"                 # uz (o'chir)
+    r"|выключ\w*|погас\w*|потуш\w*"                          # ru
+    r"|\boff\b|disable\w*",                                   # en
+    _re.I)
+
+_RE_DOOR_OPEN = _re.compile(
+    r"\boch(?!ib\s*qo)|ochib\b|ochin\b|ochiq\b"              # uz
+    r"|открой|открыв\w*|открыть"                             # ru
+    r"|\bopen\b",                                             # en
+    _re.I)
+
+_RE_DOOR_CLOSE = _re.compile(
+    r"\byop\w*"                                               # uz
+    r"|закрой|закрыв\w*|закрыть"                             # ru
+    r"|\bclose\b|\bshut\b",                                   # en
+    _re.I)
+
+_RE_SENSOR = _re.compile(
+    r"harorat\w*|namlik\w*|temperatura\w*|issiqlik\w*"        # uz
+    r"|температур\w*|влажност\w*|климат\w*"                  # ru
+    r"|temperature\w*|humidity\w*|\btemp\b|heat\w*",          # en
+    _re.I)
+
+# Smart home buyruqmi degan savol uchun — kamida bitta qurilma yoki harakat so'zi bo'lishi kerak
+_RE_DEVICE_KW = _re.compile(
+    r"chiroq\w*|lampa\w*|lamba\w*|led\b|svet\w*|свет\w*|лампоч\w*|lamp\w*|light\w*"  # chiroq/lampa/lamba
+    r"|eshik\w*|дверь|двер\w*|door\w*"                               # eshik
+    r"|shkaf\w*|шкаф\w*|cabinet\w*"                                  # shkaf
+    r"|pianina\w*|пианин\w*|piano\w*"                                # pianina
+    r"|past\w*|нижн\w*|bottom|floor",                                # past/nижний
+    _re.I)
+
 
 def parse_smart_home_cmd(text: str) -> dict | None:
     """
     Ovoz matnidan smart home buyrug'ini ajratib olish.
+    So'z ildizlari asosida ishlaydi — "lambani yoqib qo'y", "зажги нижнее",
+    "turn the piano light off" kabi tabiiy iboralar ham qabul qilinadi.
+
     Returns: {"type":"led"|"servo"|"sensor", "room":str, "action":str}
     or None if not a smart home command.
     """
-    tl = text.lower()
-    words = _re.findall(r"[\w']+", tl)
+    tl = text.strip()
 
-    # Xona aniqlash
-    room = None
-    for w in words:
-        if w in _ROOM_NAMES:
-            room = _ROOM_NAMES[w]
-            break
+    # ── Sensor so'rovi ────────────────────────────────────────────────────────
+    if _RE_SENSOR.search(tl):
+        # Xona aniqlash (sensor uchun odatda "all")
+        room = _detect_room(tl) or "all"
+        return {"type": "sensor", "room": room, "action": "request"}
+
+    # ── Qurilma so'zi yoki xona nomi bo'lishi shart ───────────────────────────
+    room = _detect_room(tl)
+    has_device_kw = bool(_RE_DEVICE_KW.search(tl))
+
+    # LED yoki servo harakati
+    is_led_on    = bool(_RE_LED_ON.search(tl))
+    is_led_off   = bool(_RE_LED_OFF.search(tl))
+    is_door_open = bool(_RE_DOOR_OPEN.search(tl))
+    is_door_close= bool(_RE_DOOR_CLOSE.search(tl))
+
+    has_action = is_led_on or is_led_off or is_door_open or is_door_close
+
+    # Agar na xona, na qurilma, na harakat so'zi yo'q → smart home emas
+    if not (room or has_device_kw) or not has_action:
+        return None
+
     if not room:
         room = "all"
 
-    # Sensor so'rovi
-    sensor_kw = {
-        # uz
-        "harorat", "namlik", "temperatura", "issiqlik", "sovuq",
-        # ru
-        "температура", "влажность", "температуру", "климат",
-        # en
-        "temperature", "humidity", "temp", "heat", "weather",
-    }
-    if any(w in sensor_kw for w in words):
-        return {"type": "sensor", "room": room, "action": "request"}
+    # ── Servo (eshik) ─────────────────────────────────────────────────────────
+    # Eshik iborasi bo'lsa — servo deb qabul qilinadi (LED emas)
+    is_door_text = bool(_re.search(
+        r"eshik\w*|дверь|двер\w*|\bdoor\b", tl, _re.I))
 
-    # LED
-    if any(w in _LED_ON for w in words):
-        return {"type": "led", "room": room, "action": "on"}
-    if any(w in _LED_OFF for w in words):
+    if is_door_text or (room == "pastki" and (is_door_open or is_door_close)
+                        and not has_device_kw):
+        if is_door_open:
+            return {"type": "servo", "room": room, "action": "open"}
+        if is_door_close:
+            return {"type": "servo", "room": room, "action": "close"}
+
+    # ── LED ───────────────────────────────────────────────────────────────────
+    # off ni on dan oldin tekshiramiz (chunki "turn off" da "off" aniqroq)
+    if is_led_off:
         return {"type": "led", "room": room, "action": "off"}
+    if is_led_on:
+        return {"type": "led", "room": room, "action": "on"}
 
-    # Servo
-    if any(w in _DOOR_OPEN for w in words):
+    # ── Servo (eshik so'zisiz, faqat och/yop) ─────────────────────────────────
+    if is_door_open:
         return {"type": "servo", "room": room, "action": "open"}
-    if any(w in _DOOR_CLOSE for w in words):
+    if is_door_close:
         return {"type": "servo", "room": room, "action": "close"}
 
+    return None
+
+
+def _detect_room(text: str) -> str | None:
+    """Matndagi xona/qurilma nomini aniqlaydi."""
+    for room_name, pattern in _RE_ROOM.items():
+        if pattern.search(text):
+            return room_name
     return None
 
 
