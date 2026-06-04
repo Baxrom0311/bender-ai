@@ -589,7 +589,12 @@ async def record_ptt() -> bytes:
     try:
         if _BUTTON and _BTN_REL_Q:
             print("  🎤 Gapiring... [qo'yib yuboring = to'xtat]", flush=True)
-            # Qo'yib yuborilguncha yozadi (release queue)
+            # Oldingi release eventlarini tozalash (press bilan birga kelgan)
+            await asyncio.sleep(0.05)   # gpiozero bounce settle
+            while not _BTN_REL_Q.empty():
+                try: _BTN_REL_Q.get_nowait()
+                except Exception: break
+            # Yangi release kutish
             rel_task = asyncio.create_task(_BTN_REL_Q.get())
             web_task = asyncio.create_task(web_stop_ev.wait())
             done, pending = await asyncio.wait(
