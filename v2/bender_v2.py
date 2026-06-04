@@ -37,6 +37,20 @@ import numpy as np
 import structlog
 import yaml
 
+# Smart Home (ixtiyoriy — ESP32 ulangan bo'lsa ishlaydi)
+try:
+    _sh_dir = str(Path(__file__).parent)
+    if _sh_dir not in __import__('sys').path:
+        __import__('sys').path.insert(0, _sh_dir)
+    from smart_home import get_smart_home, parse_smart_home_cmd, execute_smart_cmd
+    _SMART_HOME = get_smart_home()
+except Exception as _sh_err:
+    print(f"[smart_home] yuklanmadi: {_sh_err}")
+    _SMART_HOME = None
+
+    def parse_smart_home_cmd(text): return None
+    def execute_smart_cmd(cmd): return "Smart home ulangan emas."
+
 # Display (ixtiyoriy — ulanmasa ishlayveradi)
 try:
     _v2_dir = str(Path(__file__).parent)
@@ -857,8 +871,17 @@ async def main():
         _disp_stt(text)   # oxirgi STT matnini ekranga yoz
 
         # 1. Tez javoblar: soat, sana (LLM ga bormaydi, UTC+5 Toshkent)
+        smart_cmd = parse_smart_home_cmd(text)
         quick = fast_intent(text)
-        if quick:
+        if smart_cmd:
+            print(f"  🏠 Smart home: {smart_cmd}")
+            _disp_state("thinking")
+            reply = execute_smart_cmd(smart_cmd)
+            print(f"  Bender: {reply}")
+            await _play_beep_async()
+            await tts_stream_full(reply, _detect_lang(reply))
+            _disp_state("idle")
+        elif quick:
             print(f"  Bender: {quick}")
             await _play_beep_async()
             await tts_stream_full(quick, _detect_lang(quick))
