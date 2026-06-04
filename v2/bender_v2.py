@@ -164,6 +164,57 @@ _SYSTEM_PROMPT = (
 
 logger = structlog.get_logger()
 
+# ── Offline mode ──────────────────────────────────────────────────────────────
+
+_OFFLINE_MODE = False
+
+_OFFLINE_ON_RE = re.compile(
+    r"offline\s*mode|oflayn\s*rejim|offline\s*rejim|oflayn\s*mod\b"
+    r"|offline\s*ga\s*o[''`]t|oflayn\s*ga\s*o[''`]t|oflaynga\s*o[''`]t"
+    r"|offline\s*qil|internetsiz\s*rejim"
+    r"|офлайн\s*режим|переключись?\s*в\s*офлайн|выключи\s*интернет"
+    r"|go\s*offline|switch\s*to\s*offline|offline\s*mode\s*on",
+    re.I,
+)
+_OFFLINE_OFF_RE = re.compile(
+    r"online\s*mode|onlayn\s*rejim|online\s*rejim|onlayn\s*mod\b"
+    r"|online\s*ga\s*o[''`]t|onlayn\s*ga\s*o[''`]t|onlaynга\s*o[''`]t"
+    r"|online\s*qil|internetli\s*rejim"
+    r"|онлайн\s*режим|переключись?\s*в\s*онлайн|включи\s*интернет"
+    r"|go\s*online|switch\s*to\s*online|online\s*mode\s*on",
+    re.I,
+)
+
+_OFFLINE_REPLIES = {
+    "on": {
+        "uz": "Oflayn rejimga o'tdim. Faqat uy boshqaruvini qila olaman.",
+        "ru": "Перехожу в офлайн режим. Буду управлять только умным домом.",
+        "en": "Switching to offline mode. I can only control smart home devices.",
+    },
+    "off": {
+        "uz": "Onlayn rejimga qaytdim. Hamma funksiyalar ishlaydi.",
+        "ru": "Возвращаюсь в онлайн режим. Все функции работают.",
+        "en": "Back to online mode. All features are available.",
+    },
+    "blocked_music": {
+        "uz": "Oflayn rejimda musiqa qo'ya olmayman.",
+        "ru": "В офлайн режиме музыка недоступна.",
+        "en": "Music is not available in offline mode.",
+    },
+    "blocked_llm": {
+        "uz": "Oflayn rejimda internet savollariga javob bera olmayman. Faqat uy boshqaruvini qila olaman.",
+        "ru": "В офлайн режиме не могу отвечать на вопросы. Только управление домом.",
+        "en": "In offline mode I cannot answer questions. Smart home only.",
+    },
+}
+
+
+def _set_offline(offline: bool):
+    global _OFFLINE_MODE
+    _OFFLINE_MODE = offline
+    if _DISPLAY:
+        _DISPLAY.set_offline(offline)
+
 
 def _disp_state(st: str):
     if _DISPLAY:
@@ -1029,10 +1080,29 @@ async def main():
         _disp_stt(text)
         if _ss: await _ss.broadcast({"last_stt": text})
 
-        # 1. Tez javoblar: soat, sana (LLM ga bormaydi, UTC+5 Toshkent)
-        smart_cmd = parse_smart_home_cmd(text)
-        quick = fast_intent(text)
-        if smart_cmd:
+        lang = _detect_lang(text)
+
+        # 0. Offline / online rejim toggle
+        if _OFFLINE_ON_RE.search(text):
+            _set_offline(True)
+            reply = _OFFLINE_REPLIES["on"].get(lang, _OFFLINE_REPLIES["on"]["uz"])
+            print(f"  [OFFLINE] {reply}")
+            await _play_beep_async()
+            await tts_stream_full(reply, lang)
+            if _ss: await _ss.broadcast({"offline": True, "status": "idle"})
+            _disp_state("idle")
+
+        elif _OFFLINE_OFF_RE.search(text):
+            _set_offline(False)
+            reply = _OFFLINE_REPLIES["off"].get(lang, _OFFLINE_REPLIES["off"]["uz"])
+            print(f"  [ONLINE] {reply}")
+            await _play_beep_async()
+            await tts_stream_full(reply, lang)
+            if _ss: await _ss.broadcast({"offline": False, "status": "idle"})
+            _disp_state("idle")
+
+        # 1. Smart home — offline da ham ishlaydi
+        elif smart_cmd := parse_smart_home_cmd(text):
             print(f"  🏠 Smart home: {smart_cmd}")
             _disp_state("thinking")
             reply = execute_smart_cmd(smart_cmd)
@@ -1040,37 +1110,52 @@ async def main():
             await _play_beep_async()
             await tts_stream_full(reply, _detect_lang(reply))
             _disp_state("idle")
-        elif quick:
+
+        # 2. Tez javoblar: soat, sana — offline da ham ishlaydi
+        elif quick := fast_intent(text):
             print(f"  Bender: {quick}")
             await _play_beep_async()
             await tts_stream_full(quick, _detect_lang(quick))
             _disp_state("idle")
 
-        # 2. Musiqa to'xtatish buyrug'i
+        # 3. Musiqa to'xtatish — offline da ham
         elif is_stop_music(text):
             stop_music()
-            lang = _detect_lang(text)
             msg = {"uz": "To'xtatildi.", "ru": "Остановлено.", "en": "Stopped."}.get(lang, "To'xtatildi.")
             await _play_beep_async()
             await tts_stream_full(msg, lang)
             _disp_state("idle")
 
-        # 3. Musiqa ijro etish buyrug'i
+        # 4. Musiqa — OFFLINE DA BLOKLANGAN
         elif is_music_request(text):
-            print("  🎵 YouTube...", flush=True)
-            _disp_state("playing")
-            query = await _extract_query(text)
-            if not query:
-                query = text
-            if _ss: await _ss.broadcast({"music_playing": True, "music_query": query})
-            await play_youtube(query)
+            if _OFFLINE_MODE:
+                reply = _OFFLINE_REPLIES["blocked_music"].get(lang, _OFFLINE_REPLIES["blocked_music"]["uz"])
+                print(f"  [OFFLINE bloklangan] {reply}")
+                await _play_beep_async()
+                await tts_stream_full(reply, lang)
+                _disp_state("idle")
+            else:
+                print("  🎵 YouTube...", flush=True)
+                _disp_state("playing")
+                query = await _extract_query(text)
+                if not query:
+                    query = text
+                if _ss: await _ss.broadcast({"music_playing": True, "music_query": query})
+                await play_youtube(query)
 
-        # 4. Oddiy savol → LLM
+        # 5. LLM — OFFLINE DA BLOKLANGAN
         else:
-            print("  Bender: ", end="", flush=True)
-            _disp_state("thinking")
-            await respond(text)
-            if _ss: await _ss.broadcast({"last_response": _ss.state.get("last_response",""), "status": "idle"})
+            if _OFFLINE_MODE:
+                reply = _OFFLINE_REPLIES["blocked_llm"].get(lang, _OFFLINE_REPLIES["blocked_llm"]["uz"])
+                print(f"  [OFFLINE bloklangan] {reply}")
+                await _play_beep_async()
+                await tts_stream_full(reply, lang)
+                _disp_state("idle")
+            else:
+                print("  Bender: ", end="", flush=True)
+                _disp_state("thinking")
+                await respond(text)
+                if _ss: await _ss.broadcast({"last_response": _ss.state.get("last_response",""), "status": "idle"})
             _disp_state("idle")
 
         print()

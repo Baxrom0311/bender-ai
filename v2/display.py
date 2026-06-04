@@ -123,6 +123,7 @@ class OLEDDisplay:
         self._running = False
         self._stt     = ""
         self._state   = "idle"
+        self._offline = False
         self._font9   = None
         self._font11  = None
         self._device  = None
@@ -151,6 +152,11 @@ class OLEDDisplay:
         with self._lock:
             self._state = state
 
+    def set_offline(self, offline: bool):
+        """Offline rejim: WiFi X ko'rsatish."""
+        with self._lock:
+            self._offline = offline
+
     def start(self, refresh_sec: float = 2.0):
         if not self._ok:
             return
@@ -172,7 +178,7 @@ class OLEDDisplay:
         img  = Image.new("1", (W, H), 0)
         draw = ImageDraw.Draw(img)
 
-        bars  = _wifi_bars()
+        bars  = -1 if self._offline else _wifi_bars()
         state = self._state
         stt   = self._stt
 
