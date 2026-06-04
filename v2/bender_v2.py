@@ -780,29 +780,23 @@ def _music_is_playing() -> bool:
     return _MUSIC_APLAY is not None and _MUSIC_APLAY.poll() is None
 
 
-async def _wait_button_press():
-    """GPIO knopka bosilguncha kutadi (asyncio-friendly)."""
-    loop = asyncio.get_event_loop()
-    ev = asyncio.Event()
-    _BUTTON.when_pressed = lambda: loop.call_soon_threadsafe(ev.set)
-    await ev.wait()
+# Knopka uchun persistent threading.Event — bir marta o'rnatiladi, har safar clear/wait
+_BTN_EVENT = threading.Event()
+
+if _BUTTON:
+    _BUTTON.when_pressed = lambda: _BTN_EVENT.set()
 
 
 async def _wait_start() -> str:
-    """Knopka yoki Enter bosilguncha kutadi.
-    Qaytaradi: 'go' (yozish boshlash) | 'stop_music' (qo'shiqni o'chir).
-    Dastur chiqmaydi — to'xtash faqat Ctrl+C bilan.
-    """
+    """Knopka yoki Enter bosilguncha kutadi."""
     if _BUTTON:
-        print("\n  [● knopka: qo'shiq bo'lsa→o'chir | bo'lmasa→gapirish] ",
-              end="", flush=True)
-        await _wait_button_press()
-        # Bosib turganda qo'shiq o'chiradiMI?
+        _BTN_EVENT.clear()   # oldingi bosilishni tozalash
+        print("\n  [● knopka: qo'shiq→o'chir | yo'q→gapirish] ", end="", flush=True)
+        await asyncio.to_thread(_BTN_EVENT.wait)   # thread bloklanadi, loop emas
         if _music_is_playing():
             return "stop_music"
         return "go"
     else:
-        # Klaviatura rejimi
         _drain_stdin()
         try:
             line = await asyncio.to_thread(
@@ -839,6 +833,13 @@ async def main():
     if not _gemini_key:
         print("XATO: config.yaml da gemini api_key topilmadi!")
         return
+
+    # Web UI (aiohttp) — background da ishga tushadi
+    try:
+        from web_ui import start_web
+        await start_web()
+    except Exception as _web_err:
+        print(f"[web_ui] yuklanmadi: {_web_err}")
 
     print(f"  Gemini model : {_gemini_model}")
     print(f"  TTS ovoz     : {_TTS_VOICES['uz'][0]}")
