@@ -43,4 +43,4 @@ async def broadcast(update: dict | None = None):
             await ws.send_str(msg)
         except Exception:
             dead.add(ws)
-    _ws_clients -= dead
+    _ws_clients.difference_update(dead)   # in-place, local var muammosi yo'q
