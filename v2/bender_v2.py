@@ -64,6 +64,12 @@ except Exception as _disp_err:
     print(f"[display] yuklanmadi: {_disp_err}")
     _DISPLAY = None
 
+# Shared state (web UI bilan umumiy)
+try:
+    import shared_state as _ss
+except ImportError:
+    _ss = None
+
 # GPIO knopka (ixtiyoriy — GPIO17, pull-up, press=LOW)
 BUTTON_GPIO_PIN = 17   # physical pin 11 → GND (pin 9)
 _BUTTON = None
@@ -159,14 +165,22 @@ _SYSTEM_PROMPT = (
 logger = structlog.get_logger()
 
 
-def _disp_state(state: str):
+def _disp_state(st: str):
     if _DISPLAY:
-        _DISPLAY.set_state(state)
+        _DISPLAY.set_state(st)
+    if _ss and _ss.action_queue is not None:
+        asyncio.get_event_loop().create_task(
+            _ss.broadcast({"status": st})
+        )
 
 
 def _disp_stt(text: str):
     if _DISPLAY:
         _DISPLAY.set_stt(text)
+    if _ss and _ss.action_queue is not None:
+        asyncio.get_event_loop().create_task(
+            _ss.broadcast({"last_stt": text})
+        )
 
 # ── Language detection ────────────────────────────────────────────────────────
 
@@ -509,13 +523,32 @@ async def record_ptt() -> bytes:
     t = threading.Thread(target=_record_thread, daemon=True)
     t.start()
 
+    # Web dan to'xtatish signalingini tozalash
+    if _ss:
+        _ss.stop_recording.clear()
+
     try:
         if _BUTTON and _BUTTON.is_pressed:
-            # Knopka qo'yib yuborilguncha yozadi
             await asyncio.to_thread(_BUTTON.wait_for_release)
         else:
-            # Klaviatura rejimi: Enter bosilguncha yozadi
-            await asyncio.to_thread(input, "  🎤 Gapiring... [Enter = to'xtat] ")
+            # Enter yoki web stop — qaysi biri avval
+            loop = asyncio.get_event_loop()
+            web_ev = asyncio.Event()
+
+            def _watch_web_stop():
+                if _ss:
+                    _ss.stop_recording.wait()
+                    loop.call_soon_threadsafe(web_ev.set)
+
+            threading.Thread(target=_watch_web_stop, daemon=True).start()
+
+            stdin_task = asyncio.create_task(
+                asyncio.to_thread(input, "  🎤 Gapiring... [Enter = to'xtat] "))
+            web_task = asyncio.create_task(web_ev.wait())
+            done, pending = await asyncio.wait(
+                [stdin_task, web_task], return_when=asyncio.FIRST_COMPLETED)
+            for t in pending:
+                t.cancel()
     finally:
         stop_flag.set()
         proc.terminate()
@@ -768,6 +801,7 @@ async def respond(text: str):
         return
 
     logger.info("llm_done_ms", ms=int((time.monotonic() - t0) * 1000), text=full[:60])
+    if _ss: await _ss.broadcast({"last_response": full})
 
     # LLM javobining TILINI aniqlaymiz — bu TTS ovozini belgilaydi
     resp_lang = _detect_lang(full)
@@ -801,26 +835,46 @@ if _BUTTON:
 
 
 async def _wait_start() -> str:
-    """Knopka yoki Enter bosilguncha kutadi."""
+    """Knopka, Enter yoki web trigger bosilguncha kutadi."""
+    print("\n  [● knopka / web / Enter = gapirish] ", end="", flush=True)
+
+    tasks = []
+
+    # Web action queue task
+    if _ss and _ss.action_queue:
+        tasks.append(asyncio.create_task(_ss.action_queue.get(), name="web"))
+
+    # Button task
     if _BUTTON:
-        _BTN_EVENT.clear()   # oldingi bosilishni tozalash
-        print("\n  [● knopka: qo'shiq→o'chir | yo'q→gapirish] ", end="", flush=True)
-        await asyncio.to_thread(_BTN_EVENT.wait)   # thread bloklanadi, loop emas
-        if _music_is_playing():
-            return "stop_music"
-        return "go"
+        _BTN_EVENT.clear()
+        tasks.append(asyncio.create_task(
+            asyncio.to_thread(_BTN_EVENT.wait), name="btn"))
     else:
         _drain_stdin()
-        try:
-            line = await asyncio.to_thread(
-                input, "\n  [Enter = gapirish | s = to'xtat] > "
-            )
-        except (EOFError, KeyboardInterrupt):
-            raise
-        cmd = line.strip().lower()
+        tasks.append(asyncio.create_task(
+            asyncio.to_thread(sys.stdin.readline), name="stdin"))
+
+    done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    for t in pending:
+        t.cancel()
+
+    finished = next(iter(done))
+    name = finished.get_name()
+
+    if name == "web":
+        return finished.result()   # 'go' | 'stop_music' | 'play:<query>'
+
+    # Button yoki stdin
+    if name == "stdin":
+        cmd = finished.result().strip().lower()
         if cmd in {"s", "stop", "to'xtat", "toxtat"}:
             return "stop_music"
         return "go"
+
+    # Button pressed
+    if _music_is_playing():
+        return "stop_music"
+    return "go"
 
 
 # ── Ding beep ─────────────────────────────────────────────────────────────────
@@ -846,6 +900,10 @@ async def main():
     if not _gemini_key:
         print("XATO: config.yaml da gemini api_key topilmadi!")
         return
+
+    # Shared state queue yaratish
+    if _ss:
+        _ss.action_queue = asyncio.Queue()
 
     # Web UI (aiohttp) — background da ishga tushadi
     try:
@@ -891,7 +949,18 @@ async def main():
 
         if action == "stop_music":
             stop_music()
+            if _ss: await _ss.broadcast({"music_playing": False, "music_query": "", "status": "idle"})
             print("  ♪ Musiqa to'xtatildi.\n")
+            continue
+
+        # Web dan musiqa buyrug'i: 'play:<query>'
+        if isinstance(action, str) and action.startswith("play:"):
+            query = action[5:].strip()
+            if query:
+                print(f"  🎵 Web musiqa: {query}", flush=True)
+                _disp_state("playing")
+                if _ss: await _ss.broadcast({"music_playing": True, "music_query": query})
+                await play_youtube(query)
             continue
 
         # Yozish boshlanadi
@@ -926,7 +995,8 @@ async def main():
             continue
 
         print(f"\n  Siz: {text}")
-        _disp_stt(text)   # oxirgi STT matnini ekranga yoz
+        _disp_stt(text)
+        if _ss: await _ss.broadcast({"last_stt": text})
 
         # 1. Tez javoblar: soat, sana (LLM ga bormaydi, UTC+5 Toshkent)
         smart_cmd = parse_smart_home_cmd(text)
@@ -961,6 +1031,7 @@ async def main():
             query = await _extract_query(text)
             if not query:
                 query = text
+            if _ss: await _ss.broadcast({"music_playing": True, "music_query": query})
             await play_youtube(query)
 
         # 4. Oddiy savol → LLM
@@ -968,6 +1039,7 @@ async def main():
             print("  Bender: ", end="", flush=True)
             _disp_state("thinking")
             await respond(text)
+            if _ss: await _ss.broadcast({"last_response": _ss.state.get("last_response",""), "status": "idle"})
             _disp_state("idle")
 
         print()

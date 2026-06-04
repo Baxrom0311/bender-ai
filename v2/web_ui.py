@@ -1,264 +1,402 @@
 """
 Bender Smart Home — Web UI (aiohttp)
-=====================================
-Run: .venv/bin/python v2/bender_v2.py  (web avto-boshlanadi)
 URL: http://<Pi-IP>:8080
 
 API:
-  GET  /api/status              → ESP32 holati (LED, servo, DHT22, online)
-  POST /api/led/{room}/{action} → on | off | toggle
+  GET  /                          → HTML dashboard
+  WS   /ws                        → real-time holat (WebSocket)
+  GET  /api/status                → joriy holat JSON
+  POST /api/voice/start           → ovoz yozishni boshlash
+  POST /api/voice/stop            → ovoz yozishni to'xtatish
+  POST /api/music/play            → {"query":"..."} qo'shiq qo'yish
+  POST /api/music/stop            → musiqa to'xtatish
+  POST /api/led/{room}/{action}   → on | off | toggle
   POST /api/servo/{room}/{action} → open | close
 """
 
-import asyncio
 import sys
+import json
 from pathlib import Path
 
 _v2_dir = str(Path(__file__).parent)
 if _v2_dir not in sys.path:
     sys.path.insert(0, _v2_dir)
 
-from aiohttp import web
-from smart_home import get_smart_home, ROOMS
+from aiohttp import web, WSMsgType
+import shared_state as ss
+from smart_home import get_smart_home
 
 WEB_PORT = 8080
 
-# ── HTML sahifa ───────────────────────────────────────────────────────────────
+# ── HTML ──────────────────────────────────────────────────────────────────────
 
-_HTML = """<!DOCTYPE html>
+_HTML = r"""<!DOCTYPE html>
 <html lang="uz">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bender Smart Home</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bender</title>
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body {
-    background: #0f0f13;
-    color: #e0e0e0;
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-    min-height: 100vh;
-    padding: 20px;
-  }
-  h1 { color: #7eb8f7; font-size: 1.4rem; margin-bottom: 20px; text-align: center; }
-  .status-bar {
-    display: flex; justify-content: center; align-items: center; gap: 12px;
-    margin-bottom: 24px; font-size: 0.85rem;
-  }
-  .dot { width: 10px; height: 10px; border-radius: 50%; background: #555; }
-  .dot.online { background: #4caf50; box-shadow: 0 0 6px #4caf50; }
-  .sensor { color: #aaa; }
-  .sensor span { color: #7eb8f7; font-weight: 600; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 14px; }
-  .card {
-    background: #1a1a24;
-    border: 1px solid #2a2a3a;
-    border-radius: 14px;
-    padding: 18px 14px;
-    text-align: center;
-  }
-  .card h3 { font-size: 0.9rem; color: #888; margin-bottom: 14px; }
-  .btn {
-    width: 100%; padding: 10px;
-    border: none; border-radius: 8px;
-    font-size: 0.9rem; font-weight: 600;
-    cursor: pointer; transition: all 0.15s;
-    margin: 4px 0;
-  }
-  .btn-on  { background: #1e3a1e; color: #4caf50; border: 1px solid #2e5a2e; }
-  .btn-off { background: #3a1e1e; color: #f44336; border: 1px solid #5a2e2e; }
-  .btn-open  { background: #1e2e3a; color: #2196f3; border: 1px solid #2e4a5a; }
-  .btn-close { background: #2a2a2a; color: #888;    border: 1px solid #3a3a3a; }
-  .btn:hover { filter: brightness(1.3); transform: scale(1.02); }
-  .btn:active { transform: scale(0.98); }
-  .btn.active-on  { background: #2e5a2e; color: #8bc34a; border-color: #4caf50; }
-  .btn.active-off { background: #5a2e2e; color: #f44336; }
-  .section-title {
-    color: #555; font-size: 0.75rem; text-transform: uppercase;
-    letter-spacing: 1px; margin: 20px 0 10px; text-align: center;
-  }
-  .all-btn {
-    display: flex; gap: 10px; justify-content: center; margin-bottom: 20px;
-  }
-  .all-btn .btn { width: auto; padding: 10px 24px; }
-  #log {
-    margin-top: 20px;
-    background: #1a1a24;
-    border: 1px solid #2a2a3a;
-    border-radius: 10px;
-    padding: 10px 14px;
-    font-size: 0.78rem;
-    color: #666;
-    max-height: 80px;
-    overflow-y: auto;
-  }
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#0d0d12;color:#dde;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;padding:16px;max-width:520px;margin:0 auto}
+h1{color:#7eb8f7;font-size:1.2rem;margin-bottom:12px;text-align:center}
+
+/* Status bar */
+.sbar{display:flex;align-items:center;gap:10px;background:#141420;border-radius:10px;padding:10px 14px;margin-bottom:12px;font-size:.82rem}
+.dot{width:9px;height:9px;border-radius:50%;background:#333;flex-shrink:0}
+.dot.on{background:#4caf50;box-shadow:0 0 5px #4caf50}
+.sbar .sensor{color:#888;margin-left:auto}
+.sbar .sensor b{color:#7eb8f7}
+
+/* Section */
+.sec{background:#141420;border:1px solid #1e1e30;border-radius:12px;padding:14px;margin-bottom:12px}
+.sec h2{font-size:.78rem;color:#556;text-transform:uppercase;letter-spacing:1px;margin-bottom:12px}
+
+/* Ovoz */
+.voice-status{
+  text-align:center;padding:10px;border-radius:8px;margin-bottom:10px;
+  font-size:.85rem;background:#0f0f1a;border:1px solid #1e1e30;
+  min-height:36px;color:#666;
+}
+.voice-status.recording{border-color:#f44336;color:#f44336}
+.voice-status.thinking{border-color:#2196f3;color:#2196f3}
+.voice-status.playing{border-color:#4caf50;color:#4caf50}
+.speech-box{background:#0a0a14;border-radius:8px;padding:8px 10px;font-size:.82rem;margin-bottom:6px;min-height:32px;color:#aaa}
+.speech-box .label{font-size:.72rem;color:#444;margin-bottom:3px}
+.speech-box .text{color:#ccc}
+
+/* Buttons */
+.row{display:flex;gap:8px;margin-bottom:8px}
+.btn{flex:1;padding:10px 8px;border:none;border-radius:9px;font-size:.85rem;font-weight:600;cursor:pointer;transition:all.15s}
+.btn:active{transform:scale(.97)}
+.btn-green{background:#1a2e1a;color:#66bb6a;border:1px solid #2e5a2e}
+.btn-red  {background:#2e1a1a;color:#ef5350;border:1px solid #5a2e2e}
+.btn-blue {background:#1a2030;color:#64b5f6;border:1px solid #2e4060}
+.btn-gray {background:#1e1e2a;color:#777;border:1px solid #2e2e3a}
+.btn:hover{filter:brightness(1.25)}
+.btn.active{filter:brightness(1.5);transform:scale(1.02)}
+
+/* Music input */
+.music-row{display:flex;gap:8px;margin-bottom:8px}
+.music-row input{
+  flex:1;background:#0a0a14;border:1px solid #2a2a3a;border-radius:9px;
+  padding:9px 12px;color:#dde;font-size:.85rem;outline:none;
+}
+.music-row input:focus{border-color:#4a6a8a}
+.music-now{font-size:.78rem;color:#555;text-align:center;min-height:18px}
+.music-now.playing{color:#4caf50}
+
+/* LED grid */
+.led-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+.led-card{background:#0f0f1a;border:1px solid #1e1e30;border-radius:10px;padding:12px;text-align:center}
+.led-card h3{font-size:.78rem;color:#666;margin-bottom:8px}
+.led-card .row{margin:0}
+.led-card .btn{padding:8px 4px;font-size:.8rem}
+.led-card.lit{border-color:#4caf5055;background:#0f1a0f}
+
+/* Log */
+#log{font-size:.73rem;color:#333;padding:4px 0;text-align:center;min-height:16px}
 </style>
 </head>
 <body>
-<h1>🏠 Bender Smart Home</h1>
+<h1>🏠 Bender</h1>
 
-<div class="status-bar">
-  <div class="dot" id="esp-dot"></div>
-  <span id="esp-label">ESP32 tekshirilmoqda...</span>
-  <span class="sensor">🌡 <span id="temp">--</span>°C</span>
-  <span class="sensor">💧 <span id="hum">--</span>%</span>
+<!-- Status bar -->
+<div class="sbar">
+  <div class="dot" id="edot"></div>
+  <span id="elabel">ESP32...</span>
+  <span class="sensor">🌡 <b id="temp">--</b>°C &nbsp; 💧 <b id="hum">--</b>%</span>
 </div>
 
-<div class="all-btn">
-  <button class="btn btn-on"  onclick="ledAll('on')">💡 Hammasini yoq</button>
-  <button class="btn btn-off" onclick="ledAll('off')">🌑 Hammasini o'chir</button>
+<!-- Ovoz -->
+<div class="sec">
+  <h2>🎤 Ovoz boshqaruvi</h2>
+  <div class="voice-status" id="vstatus">Tayyor</div>
+  <div class="speech-box"><div class="label">Siz:</div><div class="text" id="stt-text">—</div></div>
+  <div class="speech-box"><div class="label">Bender:</div><div class="text" id="resp-text">—</div></div>
+  <div class="row">
+    <button class="btn btn-green" id="btn-rec" onclick="voiceStart()">🎤 Boshlash</button>
+    <button class="btn btn-red"   id="btn-stop-rec" onclick="voiceStop()" disabled>⏹ To'xtatish</button>
+  </div>
 </div>
 
-<p class="section-title">Chiroqlar</p>
-<div class="grid" id="led-grid"></div>
+<!-- Musiqa -->
+<div class="sec">
+  <h2>🎵 Musiqa</h2>
+  <div class="music-row">
+    <input id="music-input" placeholder="Qo'shiq nomi yoki ijrochi..." onkeydown="if(event.key==='Enter')musicPlay()">
+    <button class="btn btn-blue" style="flex:0;padding:9px 14px" onclick="musicPlay()">▶</button>
+  </div>
+  <div class="music-now" id="music-now"></div>
+  <div class="row" style="margin-top:8px">
+    <button class="btn btn-gray" onclick="musicStop()">⏹ Musiqa to'xtatish</button>
+  </div>
+</div>
 
-<p class="section-title">Eshiklar</p>
-<div class="grid" id="servo-grid"></div>
+<!-- Chiroqlar -->
+<div class="sec">
+  <h2>💡 Chiroqlar</h2>
+  <div class="row" style="margin-bottom:10px">
+    <button class="btn btn-green" onclick="ledAll('on')">Hammasini yoq</button>
+    <button class="btn btn-gray"  onclick="ledAll('off')">Hammasini o'chir</button>
+  </div>
+  <div class="led-grid" id="led-grid"></div>
+</div>
 
-<div id="log">Tayyor.</div>
+<!-- Eshiklar -->
+<div class="sec">
+  <h2>🚪 Eshiklar</h2>
+  <div class="led-grid" id="servo-grid"></div>
+</div>
+
+<div id="log"></div>
 
 <script>
 const ROOMS = {
-  pastki:  { label: 'Pastdagi', hasServo: true  },
-  pianina: { label: 'Pianina',  hasServo: false },
-  shkaf:   { label: 'Shkaf',    hasServo: false },
+  pastki:  {label:'Pastdagi', servo:true},
+  pianina: {label:'Pianina',  servo:false},
+  shkaf:   {label:'Shkaf',    servo:false},
 };
 
-function log(msg) {
-  const el = document.getElementById('log');
-  const t = new Date().toLocaleTimeString('uz');
-  el.textContent = `[${t}] ${msg}`;
+let recording = false;
+
+function log(msg){
+  document.getElementById('log').textContent = msg;
+  setTimeout(()=>document.getElementById('log').textContent='', 3000);
 }
 
-async function api(path) {
-  try {
-    const r = await fetch(path, { method: 'POST' });
+async function api(path, body){
+  try{
+    const r = await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):null});
     const d = await r.json();
-    if (d.ok) log(d.msg || 'OK');
-    else log('Xato: ' + (d.error || '?'));
-    refresh();
-  } catch(e) { log('Server bilan ulanish xatosi'); }
+    if(!d.ok) log('Xato: '+(d.error||'?'));
+    return d;
+  }catch(e){log('Server xatosi'); return {ok:false};}
 }
 
-function ledAll(action) { api('/api/led/all/' + action); }
+function voiceStart(){
+  if(recording) return;
+  api('/api/voice/start');
+}
+function voiceStop(){
+  if(!recording) return;
+  api('/api/voice/stop');
+}
+function musicPlay(){
+  const q = document.getElementById('music-input').value.trim();
+  if(!q) return;
+  api('/api/music/play',{query:q});
+  document.getElementById('music-input').value='';
+  log('Qidirmoqda: '+q);
+}
+function musicStop(){ api('/api/music/stop'); }
+function ledAll(a){ api('/api/led/all/'+a); }
 
-async function refresh() {
-  try {
+function buildGrids(state){
+  const lg = document.getElementById('led-grid');
+  const sg = document.getElementById('servo-grid');
+  lg.innerHTML=''; sg.innerHTML='';
+  for(const [room,info] of Object.entries(ROOMS)){
+    const on = state.leds?.[room]==='on';
+    lg.innerHTML += `<div class="led-card ${on?'lit':''}" id="lc-${room}">
+      <h3>${info.label}</h3>
+      <div class="row">
+        <button class="btn btn-green ${on?'active':''}" onclick="api('/api/led/${room}/on')">Yoq</button>
+        <button class="btn btn-red   ${!on?'active':''}" onclick="api('/api/led/${room}/off')">O'chir</button>
+      </div></div>`;
+    if(info.servo){
+      const open = state.servos?.[room]==='open';
+      sg.innerHTML += `<div class="led-card" id="sc-${room}">
+        <h3>${info.label} eshigi</h3>
+        <div class="row">
+          <button class="btn btn-blue ${open?'active':''}" onclick="api('/api/servo/${room}/open')">Och</button>
+          <button class="btn btn-gray ${!open?'active':''}" onclick="api('/api/servo/${room}/close')">Yop</button>
+        </div></div>`;
+    }
+  }
+}
+
+function applyState(d){
+  // ESP32
+  const on = d.esp_online;
+  document.getElementById('edot').className='dot'+(on?' on':'');
+  document.getElementById('elabel').textContent=on?'ESP32 online':'ESP32 oflayn';
+  document.getElementById('temp').textContent=d.temp??'--';
+  document.getElementById('hum').textContent=d.hum??'--';
+
+  // Voice status
+  const vs = document.getElementById('vstatus');
+  const map={idle:'Tayyor',recording:'🔴 Yozilmoqda...',thinking:'⏳ Fikrlanmoqda...',playing:'🎵 Ijro etilmoqda...',error:'❌ Xato'};
+  vs.textContent=map[d.status]||d.status;
+  vs.className='voice-status '+(d.status==='idle'?'':d.status);
+
+  recording = d.status==='recording';
+  document.getElementById('btn-rec').disabled=recording;
+  document.getElementById('btn-stop-rec').disabled=!recording;
+
+  // Texts
+  if(d.last_stt)  document.getElementById('stt-text').textContent=d.last_stt;
+  if(d.last_response) document.getElementById('resp-text').textContent=d.last_response;
+
+  // Music
+  const mn = document.getElementById('music-now');
+  if(d.music_playing && d.music_query){
+    mn.textContent='▶ '+d.music_query;
+    mn.className='music-now playing';
+  } else {
+    mn.textContent='';
+    mn.className='music-now';
+  }
+
+  buildGrids(d);
+}
+
+// WebSocket
+function connectWS(){
+  const ws = new WebSocket('ws://'+location.host+'/ws');
+  ws.onmessage = e => {
+    try{ applyState(JSON.parse(e.data)); }catch(ex){}
+  };
+  ws.onclose = () => setTimeout(connectWS, 2000);
+}
+connectWS();
+
+// Fallback polling agar WS ishlamasa
+async function pollStatus(){
+  try{
     const r = await fetch('/api/status');
     const d = await r.json();
-
-    const dot = document.getElementById('esp-dot');
-    const lbl = document.getElementById('esp-label');
-    dot.className = 'dot ' + (d.online ? 'online' : '');
-    lbl.textContent = d.online ? 'ESP32 online' : 'ESP32 oflayn';
-
-    document.getElementById('temp').textContent = d.temp ?? '--';
-    document.getElementById('hum').textContent  = d.hum  ?? '--';
-
-    // LED cards
-    const lg = document.getElementById('led-grid');
-    lg.innerHTML = '';
-    for (const [room, info] of Object.entries(ROOMS)) {
-      const on = d.leds[room] === 'on';
-      lg.innerHTML += `
-        <div class="card">
-          <h3>${info.label}</h3>
-          <button class="btn btn-on ${on ? 'active-on' : ''}"
-                  onclick="api('/api/led/${room}/on')">Yoq</button>
-          <button class="btn btn-off ${!on ? 'active-off' : ''}"
-                  onclick="api('/api/led/${room}/off')">O'chir</button>
-        </div>`;
-    }
-
-    // Servo cards
-    const sg = document.getElementById('servo-grid');
-    sg.innerHTML = '';
-    for (const [room, info] of Object.entries(ROOMS)) {
-      if (!info.hasServo) continue;
-      const open = d.servos[room] === 'open';
-      sg.innerHTML += `
-        <div class="card">
-          <h3>${info.label} eshigi</h3>
-          <button class="btn btn-open  ${open  ? 'active-on'  : ''}"
-                  onclick="api('/api/servo/${room}/open')">Och</button>
-          <button class="btn btn-close ${!open ? 'active-off' : ''}"
-                  onclick="api('/api/servo/${room}/close')">Yop</button>
-        </div>`;
-    }
-  } catch(e) {}
+    applyState(d);
+  }catch(e){}
 }
-
-refresh();
-setInterval(refresh, 3000);
+setInterval(pollStatus, 5000);
+pollStatus();
 </script>
 </body>
 </html>
 """
 
-# ── API handlers ──────────────────────────────────────────────────────────────
+# ── Handlers ──────────────────────────────────────────────────────────────────
 
-async def handle_index(request):
+async def handle_index(req):
     return web.Response(text=_HTML, content_type="text/html")
 
 
-async def handle_status(request):
-    sh = get_smart_home()
-    state = sh.get_state()
-    dht = state.get("dht22", {})
-    return web.json_response({
-        "online": state.get("online", False),
-        "leds":   state.get("led", {}),
-        "servos": state.get("servo", {}),
-        "temp":   dht.get("temp"),
-        "hum":    dht.get("hum"),
-    })
+async def handle_ws(req):
+    """WebSocket: real-time holat push."""
+    ws = web.WebSocketResponse()
+    await ws.prepare(req)
+    ss.add_ws(ws)
+    try:
+        await ws.send_str(json.dumps(_full_state()))
+        async for msg in ws:
+            if msg.type == WSMsgType.ERROR:
+                break
+    finally:
+        ss.remove_ws(ws)
+    return ws
 
 
-async def handle_led(request):
-    room   = request.match_info["room"]
-    action = request.match_info["action"]
+async def handle_status(req):
+    return web.json_response(_full_state())
+
+
+async def handle_voice_start(req):
+    if ss.action_queue is None:
+        return web.json_response({"ok": False, "error": "Bender ishlamayapti"}, status=503)
+    await ss.action_queue.put("go")
+    return web.json_response({"ok": True})
+
+
+async def handle_voice_stop(req):
+    ss.stop_recording.set()
+    return web.json_response({"ok": True})
+
+
+async def handle_music_play(req):
+    if ss.action_queue is None:
+        return web.json_response({"ok": False, "error": "Bender ishlamayapti"}, status=503)
+    try:
+        body = await req.json()
+        query = body.get("query", "").strip()
+    except Exception:
+        return web.json_response({"ok": False, "error": "JSON xato"}, status=400)
+    if not query:
+        return web.json_response({"ok": False, "error": "query bo'sh"}, status=400)
+    await ss.action_queue.put(f"play:{query}")
+    return web.json_response({"ok": True})
+
+
+async def handle_music_stop(req):
+    if ss.action_queue is None:
+        return web.json_response({"ok": False, "error": "Bender ishlamayapti"}, status=503)
+    await ss.action_queue.put("stop_music")
+    return web.json_response({"ok": True})
+
+
+async def handle_led(req):
+    room   = req.match_info["room"]
+    action = req.match_info["action"]
     if action not in ("on", "off", "toggle"):
         return web.json_response({"ok": False, "error": "noto'g'ri action"}, status=400)
     sh = get_smart_home()
-    if not sh._ok:
-        return web.json_response({"ok": False, "error": "MQTT ulanmagan"}, status=503)
     sh.led(room, action)
-    room_names = {"pastki": "Pastdagi", "pianina": "Pianina", "shkaf": "Shkaf", "all": "Hamma"}
-    return web.json_response({"ok": True, "msg": f"{room_names.get(room, room)} chiroq → {action}"})
+    names = {"pastki": "Pastdagi", "pianina": "Pianina", "shkaf": "Shkaf", "all": "Hamma"}
+    return web.json_response({"ok": True, "msg": f"{names.get(room, room)} → {action}"})
 
 
-async def handle_servo(request):
-    room   = request.match_info["room"]
-    action = request.match_info["action"]
+async def handle_servo(req):
+    room   = req.match_info["room"]
+    action = req.match_info["action"]
     if action not in ("open", "close"):
         return web.json_response({"ok": False, "error": "noto'g'ri action"}, status=400)
     sh = get_smart_home()
-    if not sh._ok:
-        return web.json_response({"ok": False, "error": "MQTT ulanmagan"}, status=503)
     sh.servo(room, action)
-    room_names = {"pastki": "Pastdagi"}
-    act_names  = {"open": "ochildi", "close": "yopildi"}
-    return web.json_response({"ok": True, "msg": f"{room_names.get(room, room)} eshik → {act_names.get(action, action)}"})
+    acts = {"open": "ochildi", "close": "yopildi"}
+    return web.json_response({"ok": True, "msg": f"Eshik {acts.get(action, action)}"})
 
 
-# ── Server yaratish ───────────────────────────────────────────────────────────
+def _full_state() -> dict:
+    """Barcha holat — WebSocket va /api/status uchun."""
+    sh = get_smart_home()
+    hw = sh.get_state()
+    dht = hw.get("dht22", {})
+    return {
+        **ss.state,
+        "esp_online": hw.get("online", False),
+        "leds":       hw.get("led", {}),
+        "servos":     hw.get("servo", {}),
+        "temp":       dht.get("temp"),
+        "hum":        dht.get("hum"),
+    }
+
+
+# ── App ───────────────────────────────────────────────────────────────────────
 
 def create_app() -> web.Application:
     app = web.Application()
     app.router.add_get("/",                           handle_index)
+    app.router.add_get("/ws",                         handle_ws)
     app.router.add_get("/api/status",                 handle_status)
+    app.router.add_post("/api/voice/start",           handle_voice_start)
+    app.router.add_post("/api/voice/stop",            handle_voice_stop)
+    app.router.add_post("/api/music/play",            handle_music_play)
+    app.router.add_post("/api/music/stop",            handle_music_stop)
     app.router.add_post("/api/led/{room}/{action}",   handle_led)
     app.router.add_post("/api/servo/{room}/{action}", handle_servo)
     return app
 
 
 async def start_web(host: str = "0.0.0.0", port: int = WEB_PORT):
+    import socket
     app = create_app()
-    runner = web.AppRunner(app)
+    runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     site = web.TCPSite(runner, host, port)
     await site.start()
-    import socket
-    ip = socket.gethostbyname(socket.gethostname())
-    print(f"[web_ui] http://{ip}:{port}  |  http://localhost:{port}")
+    try:
+        ip = socket.gethostbyname(socket.gethostname())
+    except Exception:
+        ip = "Pi-IP"
+    print(f"[web_ui] http://{ip}:{port}")
     return runner
