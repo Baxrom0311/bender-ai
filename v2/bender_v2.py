@@ -537,7 +537,7 @@ async def record_ptt() -> bytes:
     threading.Thread(target=_watch_web_stop, daemon=True).start()
 
     try:
-        if _BUTTON and _BTN_AEV:
+        if _BUTTON and _BTN_QUEUE:
             print("  🎤 Gapiring... [knopka = to'xtat]", flush=True)
             # asyncio.Event — cancel bo'lganda thread qolmaydi
             btn_task = asyncio.create_task(_btn_wait())
@@ -833,15 +833,18 @@ def _music_is_playing() -> bool:
     return _MUSIC_APLAY is not None and _MUSIC_APLAY.poll() is None
 
 
-# Knopka uchun asyncio.Event — cancel bo'lsa thread qolmaydi, press yo'qolmaydi
+# Knopka uchun asyncio.Queue — har press queue ga tushadi, yo'qolmaydi
 _BTN_ALOOP: asyncio.AbstractEventLoop | None = None
-_BTN_AEV:   asyncio.Event | None = None          # main() da yaratiladi
+_BTN_QUEUE: asyncio.Queue | None = None   # main() da yaratiladi
 
 
 def _btn_press_cb():
-    """gpiozero callback — har button press da chaqiriladi."""
-    if _BTN_ALOOP and _BTN_AEV:
-        _BTN_ALOOP.call_soon_threadsafe(_BTN_AEV.set)
+    """gpiozero callback — har button press da queue ga qo'shadi."""
+    if _BTN_ALOOP and _BTN_QUEUE:
+        try:
+            _BTN_ALOOP.call_soon_threadsafe(_BTN_QUEUE.put_nowait, 1)
+        except Exception:
+            pass
 
 
 if _BUTTON:
@@ -849,9 +852,8 @@ if _BUTTON:
 
 
 async def _btn_wait() -> None:
-    """asyncio.Event orqali knopka bosilishini kutadi — cancel safe."""
-    _BTN_AEV.clear()
-    await _BTN_AEV.wait()
+    """Queue dan keyingi button press ni oladi — cancel safe, press yo'qolmaydi."""
+    await _BTN_QUEUE.get()
 
 
 async def _wait_start() -> str:
@@ -863,7 +865,7 @@ async def _wait_start() -> str:
     if _ss and _ss.action_queue:
         tasks.append(asyncio.create_task(_ss.action_queue.get(), name="web"))
 
-    if _BUTTON and _BTN_AEV:
+    if _BUTTON and _BTN_QUEUE:
         tasks.append(asyncio.create_task(_btn_wait(), name="btn"))
     else:
         _drain_stdin()
@@ -920,10 +922,10 @@ async def main():
     if _ss:
         _ss.action_queue = asyncio.Queue()
 
-    # Asyncio button event — loop ma'lum bo'lgandan keyin yaratiladi
-    global _BTN_ALOOP, _BTN_AEV
-    _BTN_ALOOP = asyncio.get_event_loop()
-    _BTN_AEV   = asyncio.Event()
+    # Button queue — loop ma'lum bo'lgandan keyin yaratiladi
+    global _BTN_ALOOP, _BTN_QUEUE
+    _BTN_ALOOP = asyncio.get_running_loop()
+    _BTN_QUEUE = asyncio.Queue()
 
     # Web UI (aiohttp) — background da ishga tushadi
     try:
