@@ -536,12 +536,13 @@ async def record_ptt() -> bytes:
     threading.Thread(target=_watch_web_stop, daemon=True).start()
 
     try:
-        if _BUTTON and _BTN_QUEUE:
-            print("  🎤 Gapiring... [knopka = to'xtat]", flush=True)
-            btn_task = asyncio.create_task(_btn_wait())
+        if _BUTTON and _BTN_REL_Q:
+            print("  🎤 Gapiring... [qo'yib yuboring = to'xtat]", flush=True)
+            # Qo'yib yuborilguncha yozadi (release queue)
+            rel_task = asyncio.create_task(_BTN_REL_Q.get())
             web_task = asyncio.create_task(web_stop_ev.wait())
             done, pending = await asyncio.wait(
-                [btn_task, web_task], return_when=asyncio.FIRST_COMPLETED)
+                [rel_task, web_task], return_when=asyncio.FIRST_COMPLETED)
             for task in pending:
                 task.cancel()
         else:
@@ -831,13 +832,13 @@ def _music_is_playing() -> bool:
     return _MUSIC_APLAY is not None and _MUSIC_APLAY.poll() is None
 
 
-# Knopka uchun asyncio.Queue — har press queue ga tushadi, yo'qolmaydi
-_BTN_ALOOP: asyncio.AbstractEventLoop | None = None
-_BTN_QUEUE: asyncio.Queue | None = None   # main() da yaratiladi
+# Knopka uchun asyncio.Queue — press va release alohida queue
+_BTN_ALOOP:   asyncio.AbstractEventLoop | None = None
+_BTN_QUEUE:   asyncio.Queue | None = None   # press queue — main() da yaratiladi
+_BTN_REL_Q:   asyncio.Queue | None = None   # release queue
 
 
 def _btn_press_cb():
-    """gpiozero callback — har button press da queue ga qo'shadi."""
     if _BTN_ALOOP and _BTN_QUEUE:
         try:
             _BTN_ALOOP.call_soon_threadsafe(_BTN_QUEUE.put_nowait, 1)
@@ -845,8 +846,17 @@ def _btn_press_cb():
             pass
 
 
+def _btn_release_cb():
+    if _BTN_ALOOP and _BTN_REL_Q:
+        try:
+            _BTN_ALOOP.call_soon_threadsafe(_BTN_REL_Q.put_nowait, 1)
+        except Exception:
+            pass
+
+
 if _BUTTON:
-    _BUTTON.when_pressed = _btn_press_cb
+    _BUTTON.when_pressed  = _btn_press_cb
+    _BUTTON.when_released = _btn_release_cb
 
 
 async def _btn_wait() -> None:
@@ -920,10 +930,11 @@ async def main():
     if _ss:
         _ss.action_queue = asyncio.Queue()
 
-    # Button queue — loop ma'lum bo'lgandan keyin yaratiladi
-    global _BTN_ALOOP, _BTN_QUEUE
+    # Button queues — loop ma'lum bo'lgandan keyin yaratiladi
+    global _BTN_ALOOP, _BTN_QUEUE, _BTN_REL_Q
     _BTN_ALOOP = asyncio.get_running_loop()
     _BTN_QUEUE = asyncio.Queue()
+    _BTN_REL_Q = asyncio.Queue()
 
     # Web UI (aiohttp) — background da ishga tushadi
     try:
